@@ -1,5 +1,5 @@
 const datePattern = /(?<![\p{L}\p{N}])(?:(?:ngày|mùng|mồng)\s+)?(?:(\d{4})-(\d{1,2})-(\d{1,2})|(\d{1,2})[/\-](\d{1,2})(?:[/\-](\d{4}|\d{2}))?|(\d{1,2})\s+tháng\s+(\d{1,2})(?:\s+năm\s+(\d{4}))?|(hôm nay|hôm qua|hôm trước|hôm kia|ngày mai))(?![\p{L}\p{N}/-])/giu;
-const moneyPattern = /(?<![\p{L}\p{N}.,/])([0-9]+(?:[.,][0-9]+)*)(?:\s*)(triệu|nghìn|ngàn|vnd|tr|k|đồng|đ|₫)(?![\p{L}\p{N}/])/giu;
+const moneyPattern = /(?<![\p{L}\p{N}.,/])([0-9]+(?:[.,][0-9]+)*)(?:\s*)(triệu|nghìn|ngàn|vnd|tr|củ|k|đồng|đ|₫)([0-9]{1,2})?(?![\p{L}\p{N}/])/giu;
 const wholeAmountPattern = /(?<![\p{L}\p{N}.,/])(?:\d{1,3}(?:\.\d{3})+|\d{1,3}(?:,\d{3})+|\d{4,})(?![\p{L}\p{N}/]|[.,]\d)/gu;
 const spokenAmountPattern = /(?<![\p{L}])(?:(?:một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười|mươi|trăm|linh|lẻ|mốt|tư|lăm)\s+){1,7}(?:nghìn|ngàn|triệu)(?![\p{L}])/giu;
 
@@ -28,14 +28,23 @@ function extractDates(value: string, today: string) {
 
 function extractMoney(value: string) {
   return [...value.matchAll(moneyPattern)].map((match) => {
-    const [, digits, unit] = match;
+    const [, digits, unit, subDigits] = match;
     const normalizedUnit = unit.toLocaleLowerCase('vi');
-    const multiplier = ['k', 'nghìn', 'ngàn'].includes(normalizedUnit) ? 1_000 : ['tr', 'triệu'].includes(normalizedUnit) ? 1_000_000 : 1;
+    const isMillion = ['tr', 'triệu', 'củ'].includes(normalizedUnit);
+    const isThousand = ['k', 'nghìn', 'ngàn'].includes(normalizedUnit);
+    const multiplier = isThousand ? 1_000 : isMillion ? 1_000_000 : 1;
+    if (subDigits) {
+      if ((isMillion || normalizedUnit === 'k') && /^\d+$/.test(digits)) {
+        const val = Number(`${digits}.${subDigits}`) * multiplier;
+        return { start: match.index, length: match[0].length, amount: Math.round(val) };
+      }
+      return { start: match.index, length: match[0].length, amount: 0 };
+    }
     const grouped = /^\d{1,3}(?:\.\d{3})+$|^\d{1,3}(?:,\d{3})+$/.test(digits);
     const decimal = multiplier > 1 && /^\d+[.,]\d{1,2}$/.test(digits);
     const valid = /^\d+$/.test(digits) || decimal || (grouped && multiplier === 1);
     const amount = valid ? Number(grouped ? digits.replace(/[.,]/g, '') : digits.replace(',', '.')) * multiplier : 0;
-    return { start: match.index, length: match[0].length, amount };
+    return { start: match.index, length: match[0].length, amount: Math.round(amount) };
   });
 }
 
@@ -59,6 +68,14 @@ export function cleanTransactionDescription(value: string, amount: number, today
     .filter((match) => Number(match[0].replace(/[.,]/g, '')) === amount)
     .map((match) => ({ start: match.index, length: match[0].length }));
   return tidyDescription(withoutMentions(withoutDates, bareMoney).replace(spokenAmountPattern, ' '));
+}
+
+export function extractChatDates(value: string, today: string) {
+  return extractDates(value, today);
+}
+
+export function extractChatMoney(value: string) {
+  return extractMoney(value);
 }
 
 export function findChatTransactionDate(value: string, today: string) {

@@ -32,14 +32,34 @@ export interface BudgetJar {
   created_at: string;
 }
 
+export type DebtType = 'standard' | 'credit' | 'installment';
+export type InterestRatePeriod = 'monthly' | 'yearly';
+export type DebtPaymentKind = 'principal' | 'interest' | 'installment';
+export type DebtDirection = 'payable' | 'receivable';
+
 export interface Debt {
   id: number;
+  direction?: DebtDirection;
+  debt_type?: DebtType;
+  account_id?: number | null;
+  account_name?: string | null;
   name: string;
   creditor: string;
   total_amount: number;
   paid_amount?: number;
   remaining_amount?: number;
   interest_rate: number;
+  interest_rate_period?: InterestRatePeriod;
+  statement_day?: number;
+  payment_due_day?: number;
+  installment_months?: number;
+  installment_amount?: number;
+  remind_days_before?: number;
+  initial_expense_id?: number | null;
+  interest_paid_total?: number;
+  installments_paid_count?: number;
+  current_month_interest_paid?: number;
+  current_month_installment_paid?: number;
   start_date: string;
   due_date: string;
   note: string;
@@ -59,8 +79,14 @@ export interface DebtJar {
 export interface DebtPayment {
   id: number;
   debt_id: number;
+  account_id?: number | null;
+  account_name?: string | null;
+  expense_id?: number | null;
   amount: number;
   payment_date: string;
+  payment_kind?: DebtPaymentKind;
+  period_month?: string;
+  installment_index?: number;
   note: string;
   created_at: string;
 }

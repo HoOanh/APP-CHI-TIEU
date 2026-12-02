@@ -12,14 +12,18 @@ import {
   KeyRound,
   LayoutList,
   LogOut,
+  RefreshCw,
   Repeat,
   SlidersHorizontal,
+  Sparkles,
   UserRound,
   Users,
   Wallet,
   WandSparkles,
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
+import { APP_BUILD_ID, APP_CHANGELOG, APP_VERSION } from '@/lib/app-version';
+import { clearCachesAndReload, openChangelogDialog, triggerManualVersionCheck } from '@/lib/app-update-client';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import {
@@ -259,6 +263,64 @@ export default function SettingsPage() {
             </div>
           </section>
         ))}
+
+        <section className="space-y-2">
+          <h2 className="px-1 text-xs font-semibold uppercase tracking-wider text-slate-400">
+            Ứng dụng &amp; Phiên bản
+          </h2>
+          <div className="rounded-2xl border border-slate-200/90 bg-white p-4 sm:p-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono text-sm font-bold text-slate-900">
+                    v{APP_VERSION}
+                    {APP_BUILD_ID && APP_BUILD_ID !== APP_VERSION ? ` (${APP_BUILD_ID})` : ''}
+                  </span>
+                  <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+                    {APP_CHANGELOG[0]?.date}
+                  </span>
+                </div>
+                <p className="mt-1 text-xs font-medium text-slate-700">
+                  {APP_CHANGELOG[0]?.title}
+                </p>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Ứng dụng tự động kiểm tra bản mới khi quay lại từ nền.
+                </p>
+              </div>
+            </div>
+            <div className="mt-3.5 flex flex-wrap gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => triggerManualVersionCheck({ silent: false })}
+                className="h-9 rounded-xl text-xs font-medium"
+              >
+                <RefreshCw className="size-3.5 text-emerald-600" />
+                Kiểm tra cập nhật
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => openChangelogDialog()}
+                className="h-9 rounded-xl text-xs font-medium"
+              >
+                <Sparkles className="size-3.5 text-amber-500" />
+                Nhật ký cập nhật
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void clearCachesAndReload(APP_VERSION)}
+                className="h-9 rounded-xl text-xs font-medium text-slate-700"
+              >
+                Xóa cache &amp; tải lại
+              </Button>
+            </div>
+          </div>
+        </section>
       </div>
 
       <Dialog open={isPasswordDialogOpen} onOpenChange={setIsPasswordDialogOpen}>

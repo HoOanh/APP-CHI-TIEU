@@ -15,11 +15,14 @@ import {
   WalletCards,
   Landmark,
   ChartNoAxesCombined,
+  Sparkles,
 } from 'lucide-react';
 import { BottomNav } from '@/components/BottomNav';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { useToast } from '@/hooks/useToast';
+import { APP_VERSION } from '@/lib/app-version';
+import { openChangelogDialog } from '@/lib/app-update-client';
 import { syncOfflineTransactions } from '@/lib/offline-queue';
 import { cn } from '@/lib/utils';
 import { LinkPending } from '@/components/LinkPending';
@@ -173,6 +176,20 @@ export function AppShell({ children, user }: AppShellProps) {
             );
           })}
         </nav>
+        <div className="px-2 pb-2 lg:px-3">
+          <button
+            type="button"
+            onClick={() => openChangelogDialog()}
+            title={`Phiên bản hiện tại v${APP_VERSION} · Xem nhật ký cập nhật`}
+            className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200/80 bg-slate-50/80 px-2.5 py-1.5 text-[11px] font-medium text-slate-600 transition hover:border-emerald-200 hover:bg-emerald-50/70 hover:text-emerald-800 lg:justify-between"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <Sparkles className="size-3 text-emerald-600" />
+              <span className="hidden lg:inline">Phiên bản</span>
+            </span>
+            <span className="font-mono font-semibold text-slate-700">v{APP_VERSION}</span>
+          </button>
+        </div>
         <div className="border-t border-slate-200/80 p-2 lg:p-3"><ProfileMenu user={user} /></div>
       </aside>
 

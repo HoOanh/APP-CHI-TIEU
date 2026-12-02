@@ -44,10 +44,20 @@ interface QaMetric {
 }
 
 interface DebtReceiptData {
+  action?: 'created_payable' | 'created_receivable' | 'paid_principal' | 'paid_interest' | 'paid_installment' | 'collected_receivable';
   debt_id: number;
   debt_name: string;
   creditor: string;
   direction: 'payable' | 'receivable';
+  debt_type?: 'standard' | 'credit' | 'installment';
+  interest_rate?: number;
+  interest_rate_period?: 'monthly' | 'yearly';
+  statement_day?: number;
+  payment_due_day?: number;
+  installment_months?: number;
+  installment_amount?: number;
+  payment_kind?: 'principal' | 'interest' | 'installment';
+  period_month?: string;
   amount: number;
   paid_amount: number;
   remaining: number;
@@ -133,12 +143,15 @@ interface ChatResponse {
   error?: string;
 }
 
-const quickPrompts = ['Ăn trưa 50k', 'Nhận lương 15tr', 'Tháng này ăn uống hết bao nhiêu?'];
-const debtQuickPrompts = ['Trả nợ tiền nhà 2tr', 'Thu nợ 500k'];
+const quickPrompts = [
+  'Ăn trưa 50k',
+  'Mượn vợ 2tr',
+  'Cho bạn An mượn 500k',
+  'Tháng này ăn uống hết bao nhiêu?',
+];
 
 export function TransactionChat({
   embedded = false,
-  initialMode = 'auto',
   onBusyChange,
 }: {
   embedded?: boolean;
@@ -147,7 +160,7 @@ export function TransactionChat({
 }) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
-  const [mode, setMode] = useState<'auto' | 'debt'>(initialMode);
+  const mode = 'auto' as const;
   const [accounts, setAccounts] = useState<ChatAccountOption[]>([]);
   const [selectedAccountId, setSelectedAccountId] = useState<string>('');
   const [imageFiles, setImageFiles] = useState<File[]>([]);
@@ -254,7 +267,7 @@ export function TransactionChat({
 
     try {
       const formData = new FormData();
-      formData.append('type', mode === 'debt' ? 'debt' : 'expense');
+      formData.append('type', 'auto');
       formData.append('mode', mode);
       formData.append('client_request_id', id);
       if (selectedAccountId) formData.append('account_id', selectedAccountId);
@@ -283,8 +296,10 @@ export function TransactionChat({
         setMessages((current) => [...current, {
           id: crypto.randomUUID(),
           role: 'assistant',
-          content: data.message || 'Đã ghi nhận thanh toán công nợ.',
+          fastPath: Boolean(data.fast_path),
+          content: data.message || 'Đã ghi nhận giao dịch công nợ.',
           receiptData: data.receiptData,
+          transactions: data.transactions ?? [],
         }]);
         refreshData();
         return;
@@ -471,34 +486,12 @@ export function TransactionChat({
             )}
             <div className="min-w-0">
               <h1 className="truncate text-[15px] font-semibold tracking-[-0.02em] text-slate-800">
-                {mode === 'debt' ? 'Trả & Thu nợ AI' : 'Ghi & Hỏi đáp AI'}
+                Ghi &amp; Hỏi đáp AI
               </h1>
-              <p className="mt-0.5 hidden text-xs text-slate-500 sm:block">Ghi thu chi, trả nợ, chuyển ví hoặc hỏi số liệu trực tiếp</p>
+              <p className="mt-0.5 hidden text-xs text-slate-500 sm:block">Ghi thu chi, mượn/cho vay, trả nợ/trả góp/lãi hoặc hỏi số liệu trực tiếp</p>
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-            <div className="hidden items-center rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-xs sm:flex">
-              <button
-                type="button"
-                onClick={() => setMode('auto')}
-                className={cn(
-                  'rounded-lg px-2.5 py-1 font-medium transition',
-                  mode === 'auto' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500 hover:text-slate-700',
-                )}
-              >
-                Tự động
-              </button>
-              <button
-                type="button"
-                onClick={() => setMode('debt')}
-                className={cn(
-                  'flex items-center gap-1 rounded-lg px-2.5 py-1 font-medium transition',
-                  mode === 'debt' ? 'bg-white text-emerald-700 shadow-xs' : 'text-slate-500 hover:text-slate-700',
-                )}
-              >
-                <Landmark className="size-3" /> Công nợ
-              </button>
-            </div>
             {accounts.length > 1 ? (
               <Select value={selectedAccountId} onValueChange={setSelectedAccountId}>
                 <SelectTrigger aria-label="Chọn ví khi chat" className="hidden h-9 w-36 rounded-xl bg-white text-xs sm:flex">
@@ -517,32 +510,10 @@ export function TransactionChat({
           </div>
         </div>
 
-        <div className="flex items-center justify-between gap-2 border-t border-slate-100 px-3 py-2 sm:hidden">
-          <div className="grid grid-cols-2 rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-xs">
-            <button
-              type="button"
-              onClick={() => setMode('auto')}
-              className={cn(
-                'rounded-lg px-3 py-1 font-medium transition',
-                mode === 'auto' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500',
-              )}
-            >
-              Tự động
-            </button>
-            <button
-              type="button"
-              onClick={() => setMode('debt')}
-              className={cn(
-                'flex items-center justify-center gap-1 rounded-lg px-3 py-1 font-medium transition',
-                mode === 'debt' ? 'bg-white text-emerald-700 shadow-xs' : 'text-slate-500',
-              )}
-            >
-              <Landmark className="size-3" /> Công nợ
-            </button>
-          </div>
-          {accounts.length > 1 ? (
+        {accounts.length > 1 ? (
+          <div className="flex items-center justify-end gap-2 border-t border-slate-100 px-3 py-2 sm:hidden">
             <Select value={selectedAccountId} onValueChange={setSelectedAccountId}>
-              <SelectTrigger aria-label="Chọn ví khi chat trên mobile" className="h-8 w-36 rounded-xl bg-white text-xs">
+              <SelectTrigger aria-label="Chọn ví khi chat trên mobile" className="h-8 w-full rounded-xl bg-white text-xs">
                 <Wallet className="mr-1 size-3.5 shrink-0 text-slate-500" />
                 <SelectValue placeholder="Chọn ví" />
               </SelectTrigger>
@@ -552,8 +523,8 @@ export function TransactionChat({
                 ))}
               </SelectContent>
             </Select>
-          ) : null}
-        </div>
+          </div>
+        ) : null}
       </header>
 
       <div className="relative flex min-h-0 flex-1 flex-col">
@@ -581,7 +552,6 @@ export function TransactionChat({
         {messages.length === 0 ? (
           <EmptyState
             compact={embedded}
-            debtMode={mode === 'debt'}
             suggestions={suggestions}
             onPrompt={(value) => { setInput(value); composerRef.current?.focus(); }}
             onImage={() => fileInputRef.current?.click()}
@@ -668,31 +638,31 @@ export function TransactionChat({
   );
 }
 
-function EmptyState({ compact, debtMode, suggestions, onPrompt, onImage }: { compact: boolean; debtMode: boolean; suggestions: QuickSuggestion[]; onPrompt: (value: string) => void; onImage: () => void }) {
-  const defaultPrompts = debtMode ? debtQuickPrompts : quickPrompts;
+function EmptyState({ compact, suggestions, onPrompt, onImage }: { compact: boolean; suggestions: QuickSuggestion[]; onPrompt: (value: string) => void; onImage: () => void }) {
   return (
     <section className={cn("mx-auto flex flex-col", compact
       ? "max-w-xl"
       : "min-h-full max-w-md justify-center pb-12 text-center md:justify-start md:pb-0 md:pt-12")}>
-      {compact ? <p className="text-sm text-slate-600">Nhập và nhấn Enter, hoặc bấm mic rồi nói. Có thể sửa ngay sau khi lưu.</p> : <>
+      {compact ? <p className="text-sm text-slate-600">Nhập và nhấn Enter, hoặc bấm mic rồi nói. Tự động nhận diện thu chi, vay/cho vay, trả nợ.</p> : <>
       <span className="mx-auto flex size-14 items-center justify-center rounded-3xl bg-emerald-50 text-[#00bc7c]">
-        {debtMode ? <Landmark className="size-7" strokeWidth={1.8} /> : <ReceiptText className="size-7" strokeWidth={1.8} />}
+        <ReceiptText className="size-7" strokeWidth={1.8} />
       </span>
       <h2 className="mt-5 text-lg font-semibold tracking-[-0.03em] text-slate-800">
-        {debtMode ? 'Ghi nhận trả nợ & thu nợ' : 'Ghi giao dịch & Hỏi đáp'}
+        Ghi giao dịch, Công nợ &amp; Hỏi đáp
       </h2>
-      <p className="mx-auto mt-2 max-w-[300px] text-sm leading-6 text-slate-500">
-        {debtMode
-          ? 'Nhập số tiền trả/thu nợ hoặc gửi ảnh chuyển khoản, mình sẽ cập nhật công nợ và số dư ví tự động.'
-          : 'Nhập chữ, bấm mic, gửi ảnh hoặc hỏi tổng chi/số dư. Giao dịch quen thuộc sẽ lưu tức thì.'}
+      <p className="mx-auto mt-2 max-w-[320px] text-sm leading-6 text-slate-500">
+        Nhắn tự nhiên như “mượn vợ 2tr”, “cho bạn mượn 500k”, “ăn trưa 50k” — hệ thống tự tách công nợ và cộng/trừ ví chính xác.
       </p>
       </>}
       <div className={cn("flex flex-wrap gap-2", compact ? "mt-3" : "mt-5 justify-center")}>
-        {(!debtMode && suggestions.length ? suggestions.map((suggestion) => ({
-          id: `${suggestion.label}-${suggestion.amount}-${suggestion.categoryName}`,
-          label: `${suggestion.label} · ${suggestion.amountText}đ`,
-          prompt: suggestion.prompt,
-        })) : defaultPrompts.map((prompt) => ({ id: prompt, label: prompt, prompt }))).map((suggestion) => (
+        {(suggestions.length ? [
+          ...suggestions.slice(0, 3).map((suggestion) => ({
+            id: `${suggestion.label}-${suggestion.amount}-${suggestion.categoryName}`,
+            label: `${suggestion.label} · ${suggestion.amountText}đ`,
+            prompt: suggestion.prompt,
+          })),
+          { id: 'muon-vo', label: 'Mượn vợ 2tr', prompt: 'Mượn vợ 2tr' },
+        ] : quickPrompts.map((prompt) => ({ id: prompt, label: prompt, prompt }))).map((suggestion) => (
           <button key={suggestion.id} type="button" onClick={() => onPrompt(suggestion.prompt)} className="rounded-full border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-600 transition hover:border-[#00bc7c]/40 hover:text-[#00a970]">{suggestion.label}</button>
         ))}
       </div>
@@ -785,20 +755,83 @@ function MessageBubble({ message, onRetry, onEditSubmission, onSaved }: {
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-800">
                 <Landmark className="size-3.5" />
-                {message.receiptData.direction === 'receivable' ? 'Biên lai thu nợ' : 'Biên lai trả nợ'}
+                {message.receiptData.action === 'created_payable'
+                  ? 'Khoản vay mới (Phải trả)'
+                  : message.receiptData.action === 'created_receivable'
+                    ? 'Khoản cho vay mới (Phải thu)'
+                    : message.receiptData.payment_kind === 'interest'
+                      ? `Trả lãi${message.receiptData.period_month ? ` (${message.receiptData.period_month})` : ''}`
+                      : message.receiptData.payment_kind === 'installment'
+                        ? `Trả góp${message.receiptData.period_month ? ` (${message.receiptData.period_month})` : ''}`
+                        : message.receiptData.direction === 'receivable'
+                          ? 'Biên lai thu nợ'
+                          : 'Biên lai trả nợ'}
               </span>
-              <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-medium text-emerald-700 border border-emerald-200">
+              <span className="rounded-full border border-emerald-200 bg-white px-2 py-0.5 text-[11px] font-medium text-emerald-700">
                 {message.receiptData.status === 'completed' ? 'Đã tất toán' : 'Đang theo dõi'}
               </span>
             </div>
-            <p className="mt-1.5 text-sm font-semibold text-slate-900">{message.receiptData.debt_name}</p>
-            <p className="mt-1 text-base font-bold tabular-nums text-[#00a970]">
-              {message.receiptData.direction === 'receivable' ? '+' : '−'}{formatCurrency(message.receiptData.amount)}
+            <p className="mt-1.5 text-sm font-semibold text-slate-900">
+              {message.receiptData.debt_name}
+              {message.receiptData.creditor
+              && !message.receiptData.debt_name.toLocaleLowerCase('vi').includes(message.receiptData.creditor.toLocaleLowerCase('vi'))
+                ? ` · ${message.receiptData.creditor}`
+                : ''}
             </p>
-            <p className="mt-1 text-xs text-slate-600">
-              Còn lại: <strong>{formatCurrency(message.receiptData.remaining)}</strong>
-              {message.receiptData.account_name ? ` · Ví: ${message.receiptData.account_name}` : ''}
+            {(message.receiptData.debt_type === 'credit'
+              || message.receiptData.debt_type === 'installment'
+              || (message.receiptData.interest_rate ?? 0) > 0
+              || (message.receiptData.statement_day ?? 0) > 0
+              || (message.receiptData.payment_due_day ?? 0) > 0) ? (
+              <div className="mt-1.5 flex flex-wrap gap-1.5 text-[11px]">
+                {message.receiptData.debt_type === 'credit' ? (
+                  <span className="rounded-md bg-amber-100/80 px-1.5 py-0.5 font-semibold text-amber-900">Vay tín dụng</span>
+                ) : null}
+                {message.receiptData.debt_type === 'installment' ? (
+                  <span className="rounded-md bg-sky-100/80 px-1.5 py-0.5 font-semibold text-sky-900">
+                    Trả góp{message.receiptData.installment_months ? ` ${message.receiptData.installment_months} kỳ` : ''}
+                  </span>
+                ) : null}
+                {(message.receiptData.interest_rate ?? 0) > 0 ? (
+                  <span className="rounded-md bg-white px-1.5 py-0.5 font-medium text-slate-700 border border-slate-200">
+                    Lãi {message.receiptData.interest_rate}%/{message.receiptData.interest_rate_period === 'monthly' ? 'tháng' : 'năm'}
+                  </span>
+                ) : null}
+                {(message.receiptData.statement_day ?? 0) > 0 ? (
+                  <span className="rounded-md bg-white px-1.5 py-0.5 font-medium text-slate-700 border border-slate-200">
+                    Sao kê ngày {message.receiptData.statement_day}
+                  </span>
+                ) : null}
+                {(message.receiptData.payment_due_day ?? 0) > 0 ? (
+                  <span className="rounded-md bg-white px-1.5 py-0.5 font-medium text-slate-700 border border-slate-200">
+                    Hạn trả ngày {message.receiptData.payment_due_day}
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
+            <p className={cn(
+              'mt-1 text-base font-bold tabular-nums',
+              message.receiptData.action === 'created_payable' || message.receiptData.action === 'collected_receivable'
+                ? 'text-[#00a970]'
+                : 'text-[#f15b64]',
+            )}>
+              {message.receiptData.action === 'created_payable' || message.receiptData.action === 'collected_receivable' ? '+' : '−'}
+              {formatCurrency(message.receiptData.amount)}
             </p>
+            <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+              <span>
+                {message.receiptData.action === 'created_payable' || message.receiptData.action === 'created_receivable'
+                  ? `Tổng công nợ: ${formatCurrency(message.receiptData.remaining)}`
+                  : `Gốc còn lại: ${formatCurrency(message.receiptData.remaining)}`}
+                {message.receiptData.account_name ? ` · Ví: ${message.receiptData.account_name}` : ''}
+              </span>
+              <Link
+                href={`/debts/${message.receiptData.debt_id}`}
+                className="font-semibold text-emerald-700 hover:underline"
+              >
+                Chi tiết →
+              </Link>
+            </div>
           </div>
         ) : null}
         {message.splitReceipt ? (

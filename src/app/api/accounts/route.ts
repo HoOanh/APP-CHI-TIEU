@@ -21,30 +21,42 @@ export async function GET(request: NextRequest) {
 
   const includeArchived = request.nextUrl.searchParams.get('includeArchived') === '1';
   const db = await getDb();
-  const { ledgerId } = await ensureUserLedgerAndAccount(db, user.id);
-  try {
-    await assertLedgerAccess(db, user.id, ledgerId, 'viewer');
-  } catch (error) {
-    if (error instanceof LedgerAccessError) {
-      return NextResponse.json({ error: error.message }, { status: error.status });
+  let ledgerId = user.activeLedgerId;
+  if (!ledgerId) {
+    const ctx = await ensureUserLedgerAndAccount(db, user.id);
+    ledgerId = ctx.ledgerId;
+    try {
+      await assertLedgerAccess(db, user.id, ledgerId, 'viewer');
+    } catch (error) {
+      if (error instanceof LedgerAccessError) {
+        return NextResponse.json({ error: error.message }, { status: error.status });
+      }
+      throw error;
     }
-    throw error;
   }
 
   const result = await db.execute({
     sql: `SELECT a.id, a.ledger_id, a.name, a.type, a.initial_balance, a.credit_limit,
                  a.statement_day, a.due_day, a.is_default, a.archived, a.created_at,
-                 (
-                   a.initial_balance
-                   + COALESCE((SELECT SUM(e.amount) FROM expenses e WHERE e.ledger_id = a.ledger_id AND e.account_id = a.id AND e.type = 'income'), 0)
-                   - COALESCE((SELECT SUM(e.amount) FROM expenses e WHERE e.ledger_id = a.ledger_id AND e.account_id = a.id AND e.type = 'expense'), 0)
-                   + COALESCE((SELECT SUM(e.amount) FROM expenses e WHERE e.ledger_id = a.ledger_id AND e.to_account_id = a.id AND e.type = 'transfer'), 0)
-                   - COALESCE((SELECT SUM(e.amount) FROM expenses e WHERE e.ledger_id = a.ledger_id AND e.account_id = a.id AND e.type = 'transfer'), 0)
-                 ) AS balance
+                 (a.initial_balance + COALESCE(tx.net, 0)) AS balance
           FROM accounts a
+          LEFT JOIN (
+            SELECT acc_id, SUM(delta) AS net
+            FROM (
+              SELECT account_id AS acc_id,
+                     CASE WHEN type = 'income' THEN amount WHEN type IN ('expense', 'transfer') THEN -amount ELSE 0 END AS delta
+              FROM expenses
+              WHERE ledger_id = ? AND account_id IS NOT NULL
+              UNION ALL
+              SELECT to_account_id AS acc_id, amount AS delta
+              FROM expenses
+              WHERE ledger_id = ? AND type = 'transfer' AND to_account_id IS NOT NULL
+            )
+            GROUP BY acc_id
+          ) tx ON tx.acc_id = a.id
           WHERE a.ledger_id = ? AND (? = 1 OR a.archived = 0)
           ORDER BY a.archived ASC, a.is_default DESC, a.id ASC`,
-    args: [ledgerId, includeArchived ? 1 : 0],
+    args: [ledgerId, ledgerId, ledgerId, includeArchived ? 1 : 0],
   });
 
   const items = result.rows.map((row) => ({

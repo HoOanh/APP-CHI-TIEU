@@ -18,12 +18,26 @@ export async function DELETE(request: NextRequest, context: RouteContext) {
     const { id, paymentId } = await context.params;
     const deleteExpense = request.nextUrl.searchParams.get('delete_expense') !== '0';
     const db = await getDb();
-    const { ledgerId } = await ensureUserLedgerAndAccount(db, user.id);
-    await assertLedgerAccess(db, user.id, ledgerId, 'editor');
+
+    let ledgerId = user.activeLedgerId;
+    if (ledgerId > 0) {
+      if ((user.activeLedgerRole ?? 'owner') === 'viewer') {
+        throw new LedgerAccessError('Vai trò Chỉ xem không được phép chỉnh sửa dữ liệu.', 403);
+      }
+    } else {
+      const ctx = await ensureUserLedgerAndAccount(db, user.id);
+      await assertLedgerAccess(db, user.id, ctx.ledgerId, 'editor');
+      ledgerId = ctx.ledgerId;
+    }
 
     const paymentRes = await db.execute({
-      sql: 'SELECT id, expense_id FROM debt_payments WHERE id = ? AND debt_id = ? AND user_id = ? LIMIT 1',
-      args: [paymentId, id, user.id],
+      sql: `SELECT dp.id, dp.expense_id
+            FROM debt_payments dp
+            JOIN debts d ON d.id = dp.debt_id
+            WHERE dp.id = ? AND dp.debt_id = ?
+              AND (d.ledger_id = ? OR (d.ledger_id IS NULL AND d.user_id = ?))
+            LIMIT 1`,
+      args: [paymentId, id, ledgerId, user.id],
     });
     const row = paymentRes.rows[0];
     if (!row) {
@@ -34,32 +48,34 @@ export async function DELETE(request: NextRequest, context: RouteContext) {
     const tx = await db.transaction('write');
     try {
       await tx.execute({
-        sql: 'DELETE FROM debt_payments WHERE id = ? AND debt_id = ? AND user_id = ?',
-        args: [paymentId, id, user.id],
+        sql: 'DELETE FROM debt_payments WHERE id = ? AND debt_id = ?',
+        args: [paymentId, id],
       });
 
       if (deleteExpense && linkedExpenseId) {
         await tx.execute({
-          sql: 'DELETE FROM expenses WHERE id = ? AND user_id = ?',
-          args: [linkedExpenseId, user.id],
+          sql: 'DELETE FROM expenses WHERE id = ?',
+          args: [linkedExpenseId],
         });
       }
 
       const debtRes = await tx.execute({
-        sql: 'SELECT total_amount FROM debts WHERE id = ? AND user_id = ?',
-        args: [id, user.id],
+        sql: 'SELECT total_amount FROM debts WHERE id = ?',
+        args: [id],
       });
       const paidRes = await tx.execute({
-        sql: 'SELECT COALESCE(SUM(amount), 0) AS sum FROM debt_payments WHERE debt_id = ? AND user_id = ?',
-        args: [id, user.id],
+        sql: `SELECT COALESCE(SUM(CASE WHEN COALESCE(payment_kind, 'principal') != 'interest' THEN amount ELSE 0 END), 0) AS sum
+              FROM debt_payments
+              WHERE debt_id = ?`,
+        args: [id],
       });
       const totalAmount = Number(debtRes.rows[0]?.total_amount || 0);
       const totalPaid = Number(paidRes.rows[0]?.sum || 0);
       const status = totalPaid >= totalAmount ? 'completed' : 'active';
 
       await tx.execute({
-        sql: 'UPDATE debts SET status = ? WHERE id = ? AND user_id = ?',
-        args: [status, id, user.id],
+        sql: 'UPDATE debts SET status = ? WHERE id = ?',
+        args: [status, id],
       });
 
       await tx.commit();

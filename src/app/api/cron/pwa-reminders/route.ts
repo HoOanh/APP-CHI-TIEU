@@ -2,7 +2,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
 import { generateWeeklyInsight, getLatestWeeklyInsight } from '@/lib/insights';
-import { processRecurringReminderPushes } from '@/lib/reminders-worker';
+import { processDebtReminderPushes, processRecurringReminderPushes } from '@/lib/reminders-worker';
 import { sendPushToUser } from '@/lib/web-push';
 
 export const runtime = 'nodejs';
@@ -198,5 +198,10 @@ export async function GET(request: NextRequest) {
     return { checked: 0, sent: 0, failed: 0 };
   });
 
-  return NextResponse.json({ ok: true, timezone: TIMEZONE, checked: result.rows.length, ...counts, recurring });
+  const debtReminders = await processDebtReminderPushes(db, sendPushToUser).catch((error) => {
+    console.error('[debt-reminders-cron]', error);
+    return { checked: 0, sent: 0, failed: 0 };
+  });
+
+  return NextResponse.json({ ok: true, timezone: TIMEZONE, checked: result.rows.length, ...counts, recurring, debtReminders });
 }

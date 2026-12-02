@@ -5,11 +5,21 @@ export interface SimulationDebtInput {
   name: string;
   remaining: number;
   interestRateAnnual: number;
+  interestRateRaw?: number;
+  interestRatePeriod?: 'monthly' | 'yearly';
+  debtType?: 'standard' | 'credit' | 'installment';
+  minMonthlyPayment?: number;
 }
 
 export interface DebtPayoffResultItem {
   id: string;
   name: string;
+  debtType: 'standard' | 'credit' | 'installment';
+  initialRemaining: number;
+  interestRateAnnual: number;
+  interestRateRaw: number;
+  interestRatePeriod: 'monthly' | 'yearly';
+  payoffOrder: number;
   payoffMonthIndex: number;
   payoffMonthLabel: string;
   totalInterestPaid: number;
@@ -26,6 +36,7 @@ export interface PayoffScheduleRow {
 export interface DebtSimulationOutput {
   strategy: PayoffStrategy;
   monthlyBudget: number;
+  minMonthlyRequired: number;
   monthsRequired: number;
   debtFreeMonthLabel: string;
   totalPrincipalPaid: number;
@@ -33,6 +44,11 @@ export interface DebtSimulationOutput {
   perDebtPayoff: DebtPayoffResultItem[];
   schedule: PayoffScheduleRow[];
   warning?: string;
+  advisory?: string;
+}
+
+function formatVnd(amount: number): string {
+  return `${new Intl.NumberFormat('vi-VN').format(Math.round(amount))}đ`;
 }
 
 function addMonthsLabel(startMonth: string, offset: number): string {
@@ -41,7 +57,7 @@ function addMonthsLabel(startMonth: string, offset: number): string {
   return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 
-function sortDebtsForStrategy(debts: Array<{ id: string; name: string; balance: number; rate: number }>, strategy: PayoffStrategy) {
+function sortDebtsForStrategy<T extends { balance: number; rate: number }>(debts: T[], strategy: PayoffStrategy): T[] {
   return [...debts].sort((a, b) => {
     if (strategy === 'avalanche') {
       if (b.rate !== a.rate) return b.rate - a.rate;
@@ -63,9 +79,15 @@ export function simulateDebtPayoff(input: {
     .map((d) => ({
       id: d.id,
       name: d.name,
+      debtType: d.debtType ?? 'standard',
+      initialRemaining: d.remaining,
       balance: d.remaining,
       rate: Math.max(0, d.interestRateAnnual),
+      interestRateRaw: Math.max(0, d.interestRateRaw ?? d.interestRateAnnual),
+      interestRatePeriod: d.interestRatePeriod ?? 'yearly',
+      minMonthlyPayment: Math.max(0, d.minMonthlyPayment ?? 0),
       interestPaid: 0,
+      payoffOrder: 0,
       payoffMonthIndex: 0,
       payoffMonthLabel: '',
     }));
@@ -74,6 +96,7 @@ export function simulateDebtPayoff(input: {
     return {
       strategy: input.strategy,
       monthlyBudget: input.monthlyBudget,
+      minMonthlyRequired: 0,
       monthsRequired: 0,
       debtFreeMonthLabel: input.startMonth,
       totalPrincipalPaid: 0,
@@ -86,28 +109,41 @@ export function simulateDebtPayoff(input: {
   const MAX_MONTHS = 360;
   const totalPrincipal = activeDebts.reduce((sum, d) => sum + d.balance, 0);
   const firstMonthInterest = activeDebts.reduce((sum, d) => sum + (d.balance * d.rate) / 100 / 12, 0);
+  const minMonthlyRequired = Math.round(
+    activeDebts.reduce((sum, d) => {
+      const interest = (d.balance * d.rate) / 100 / 12;
+      if (d.debtType === 'installment' && d.minMonthlyPayment > 0) {
+        return sum + Math.max(interest, Math.min(d.balance + interest, d.minMonthlyPayment));
+      }
+      return sum + interest;
+    }, 0),
+  );
 
   if (input.monthlyBudget <= firstMonthInterest) {
     return {
       strategy: input.strategy,
       monthlyBudget: input.monthlyBudget,
+      minMonthlyRequired,
       monthsRequired: MAX_MONTHS,
       debtFreeMonthLabel: addMonthsLabel(input.startMonth, MAX_MONTHS),
       totalPrincipalPaid: Math.round(totalPrincipal),
       totalInterestPaid: Math.round(firstMonthInterest * MAX_MONTHS),
       perDebtPayoff: [],
       schedule: [],
-      warning: 'Ngân sách hàng tháng nhỏ hơn hoặc bằng tiền lãi phát sinh hàng tháng. Hãy tăng mức trả định kỳ.',
+      warning: `Ngân sách hàng tháng (${formatVnd(input.monthlyBudget)}) nhỏ hơn hoặc bằng tiền lãi phát sinh tháng đầu (~${formatVnd(firstMonthInterest)}). Hãy tăng mức trả định kỳ.`,
     };
   }
 
   const schedule: PayoffScheduleRow[] = [];
   let month = 0;
+  let payoffSeq = 0;
 
   while (month < MAX_MONTHS && activeDebts.some((d) => d.balance > 0.5)) {
     month += 1;
     const monthLabel = addMonthsLabel(input.startMonth, month);
     let monthInterest = 0;
+    const monthInterestById = new Map<string, number>();
+    const paidThisMonthById = new Map<string, number>();
 
     for (const d of activeDebts) {
       if (d.balance <= 0) continue;
@@ -115,29 +151,55 @@ export function simulateDebtPayoff(input: {
       d.balance += interest;
       d.interestPaid += interest;
       monthInterest += interest;
+      monthInterestById.set(d.id, interest);
     }
 
     let available = input.monthlyBudget;
+    let paidThisMonth = 0;
     const ordered = sortDebtsForStrategy(
       activeDebts.filter((d) => d.balance > 0),
       input.strategy,
     );
 
-    let paidThisMonth = 0;
-    for (const target of ordered) {
-      if (available <= 0) break;
-      const payment = Math.min(target.balance, available);
-      const state = activeDebts.find((d) => d.id === target.id)!;
+    const applyPayment = (state: (typeof activeDebts)[number], desiredAmount: number) => {
+      if (available <= 0 || state.balance <= 0 || desiredAmount <= 0) return;
+      const payment = Math.min(state.balance, available, desiredAmount);
+      if (payment <= 0) return;
       state.balance -= payment;
       available -= payment;
       paidThisMonth += payment;
+      paidThisMonthById.set(state.id, (paidThisMonthById.get(state.id) ?? 0) + payment);
       if (state.balance <= 0.5) {
         state.balance = 0;
         if (!state.payoffMonthIndex) {
           state.payoffMonthIndex = month;
           state.payoffMonthLabel = monthLabel;
+          payoffSeq += 1;
+          state.payoffOrder = payoffSeq;
         }
       }
+    };
+
+    // Pass 1: Cover monthly accrued interest first so credit/loan interest does not compound
+    for (const target of ordered) {
+      if (available <= 0) break;
+      applyPayment(target, monthInterestById.get(target.id) ?? 0);
+    }
+
+    // Pass 2: Cover mandatory monthly installment commitments before extra snowball/avalanche principal
+    for (const target of ordered) {
+      if (available <= 0) break;
+      if (target.debtType === 'installment' && target.minMonthlyPayment > 0 && target.balance > 0) {
+        const alreadyPaid = paidThisMonthById.get(target.id) ?? 0;
+        const remainingMin = Math.max(0, target.minMonthlyPayment - alreadyPaid);
+        applyPayment(target, remainingMin);
+      }
+    }
+
+    // Pass 3: Apply all remaining monthly budget strictly in chosen strategy priority order
+    for (const target of ordered) {
+      if (available <= 0) break;
+      applyPayment(target, target.balance);
     }
 
     const remainingTotal = activeDebts.reduce((sum, d) => sum + d.balance, 0);
@@ -153,22 +215,34 @@ export function simulateDebtPayoff(input: {
   }
 
   const totalInterestPaid = Math.round(activeDebts.reduce((sum, d) => sum + d.interestPaid, 0));
+  const advisory = minMonthlyRequired > firstMonthInterest && input.monthlyBudget < minMonthlyRequired
+    ? `Ngân sách ${formatVnd(input.monthlyBudget)} đang thấp hơn tổng nghĩa vụ tối thiểu/tháng (~${formatVnd(minMonthlyRequired)} gồm lãi + các kỳ trả góp).`
+    : undefined;
+
   return {
     strategy: input.strategy,
     monthlyBudget: input.monthlyBudget,
+    minMonthlyRequired,
     monthsRequired: month,
     debtFreeMonthLabel: addMonthsLabel(input.startMonth, month),
     totalPrincipalPaid: Math.round(totalPrincipal),
     totalInterestPaid,
+    advisory,
     perDebtPayoff: activeDebts
       .map((d) => ({
         id: d.id,
         name: d.name,
+        debtType: d.debtType,
+        initialRemaining: Math.round(d.initialRemaining),
+        interestRateAnnual: Number(d.rate.toFixed(2)),
+        interestRateRaw: d.interestRateRaw,
+        interestRatePeriod: d.interestRatePeriod,
+        payoffOrder: d.payoffOrder || activeDebts.length + 1,
         payoffMonthIndex: d.payoffMonthIndex || month,
         payoffMonthLabel: d.payoffMonthLabel || addMonthsLabel(input.startMonth, month),
         totalInterestPaid: Math.round(d.interestPaid),
       }))
-      .sort((a, b) => a.payoffMonthIndex - b.payoffMonthIndex),
+      .sort((a, b) => a.payoffOrder - b.payoffOrder || a.payoffMonthIndex - b.payoffMonthIndex),
     schedule,
   };
 }

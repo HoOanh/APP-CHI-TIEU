@@ -32,35 +32,46 @@ export async function ensureUserLedgerAndAccount(
   role: LedgerRole;
   defaultAccountId: number;
 }> {
-  const profileRes = await db.execute({
-    sql: 'SELECT active_ledger_id FROM user_profiles WHERE user_id = ? LIMIT 1',
-    args: [userId],
+  // Fast single-query hot path for existing users with active ledger + default account
+  const hotRes = await db.execute({
+    sql: `SELECT l.id AS ledger_id,
+                 l.name AS ledger_name,
+                 l.kind AS ledger_kind,
+                 COALESCE(lm.role, CASE WHEN l.owner_id = ? THEN 'owner' END) AS role,
+                 (
+                   SELECT a.id FROM accounts a
+                   WHERE a.ledger_id = l.id AND a.archived = 0
+                   ORDER BY a.is_default DESC, a.id ASC
+                   LIMIT 1
+                 ) AS default_account_id
+          FROM user_profiles p
+          JOIN ledgers l ON l.id = p.active_ledger_id
+          LEFT JOIN ledger_members lm ON lm.ledger_id = l.id AND lm.user_id = ?
+          WHERE p.user_id = ?
+            AND (l.owner_id = ? OR lm.user_id IS NOT NULL)
+          LIMIT 1`,
+    args: [userId, userId, userId, userId],
   });
-  let ledgerId = Number(profileRes.rows[0]?.active_ledger_id || 0);
-  let ledgerName = 'Ví cá nhân';
-  let ledgerKind: LedgerKind = 'personal';
-  let role: LedgerRole = 'owner';
 
-  // Verify user actually has access to active_ledger_id (handles deleted or left shared ledgers)
-  if (ledgerId) {
-    const accessRes = await db.execute({
-      sql: `SELECT l.id, l.name, l.kind, COALESCE(lm.role, CASE WHEN l.owner_id = ? THEN 'owner' END) AS role
-            FROM ledgers l
-            LEFT JOIN ledger_members lm ON lm.ledger_id = l.id AND lm.user_id = ?
-            WHERE l.id = ?
-              AND (l.owner_id = ? OR lm.user_id IS NOT NULL)
-            LIMIT 1`,
-      args: [userId, userId, ledgerId, userId],
-    });
-    const row = accessRes.rows[0];
-    if (row) {
-      ledgerName = String(row.name || 'Ví cá nhân');
-      ledgerKind = row.kind === 'family' || row.kind === 'business' ? row.kind : 'personal';
-      role = row.role === 'viewer' || row.role === 'editor' ? row.role : 'owner';
-    } else {
-      ledgerId = 0;
-    }
+  const hotRow = hotRes.rows[0];
+  if (hotRow && Number(hotRow.ledger_id) > 0 && Number(hotRow.default_account_id) > 0) {
+    return {
+      ledgerId: Number(hotRow.ledger_id),
+      ledgerName: String(hotRow.ledger_name || 'Ví cá nhân'),
+      ledgerKind: hotRow.ledger_kind === 'family' || hotRow.ledger_kind === 'business' ? hotRow.ledger_kind : 'personal',
+      role: hotRow.role === 'viewer' || hotRow.role === 'editor' ? hotRow.role : 'owner',
+      defaultAccountId: Number(hotRow.default_account_id),
+    };
   }
+
+  let ledgerId = hotRow ? Number(hotRow.ledger_id || 0) : 0;
+  let ledgerName = hotRow ? String(hotRow.ledger_name || 'Ví cá nhân') : 'Ví cá nhân';
+  let ledgerKind: LedgerKind = hotRow && (hotRow.ledger_kind === 'family' || hotRow.ledger_kind === 'business')
+    ? hotRow.ledger_kind
+    : 'personal';
+  let role: LedgerRole = hotRow && (hotRow.role === 'viewer' || hotRow.role === 'editor')
+    ? hotRow.role
+    : 'owner';
 
   if (!ledgerId) {
     const existingMemberLedger = await db.execute({
@@ -100,14 +111,17 @@ export async function ensureUserLedgerAndAccount(
     });
   }
 
-  const defaultAccountRes = await db.execute({
-    sql: `SELECT id FROM accounts
-          WHERE ledger_id = ? AND archived = 0
-          ORDER BY is_default DESC, id ASC
-          LIMIT 1`,
-    args: [ledgerId],
-  });
-  let defaultAccountId = Number(defaultAccountRes.rows[0]?.id || 0);
+  let defaultAccountId = hotRow ? Number(hotRow.default_account_id || 0) : 0;
+  if (!defaultAccountId) {
+    const defaultAccountRes = await db.execute({
+      sql: `SELECT id FROM accounts
+            WHERE ledger_id = ? AND archived = 0
+            ORDER BY is_default DESC, id ASC
+            LIMIT 1`,
+      args: [ledgerId],
+    });
+    defaultAccountId = Number(defaultAccountRes.rows[0]?.id || 0);
+  }
 
   if (!defaultAccountId) {
     const createdAccount = await db.execute({
@@ -124,18 +138,52 @@ export async function getUserLedgerContext(
   db: Client,
   userId: number,
 ): Promise<UserLedgerContext> {
-  const { ledgerId, ledgerName, ledgerKind, role, defaultAccountId } =
-    await ensureUserLedgerAndAccount(db, userId);
-
+  // Single-query hot path combining user profile, active ledger, membership role, and default account
   const result = await db.execute({
-    sql: `SELECT u.onboarded_at, p.primary_persona, p.personas_json, p.enabled_modules_json
+    sql: `SELECT u.onboarded_at,
+                 p.primary_persona, p.personas_json, p.enabled_modules_json,
+                 l.id AS ledger_id, l.name AS ledger_name, l.kind AS ledger_kind,
+                 COALESCE(lm.role, CASE WHEN l.owner_id = ? THEN 'owner' END) AS role,
+                 (
+                   SELECT a.id FROM accounts a
+                   WHERE a.ledger_id = l.id AND a.archived = 0
+                   ORDER BY a.is_default DESC, a.id ASC
+                   LIMIT 1
+                 ) AS default_account_id
           FROM users u
           LEFT JOIN user_profiles p ON p.user_id = u.id
+          LEFT JOIN ledgers l ON l.id = p.active_ledger_id
+          LEFT JOIN ledger_members lm ON lm.ledger_id = l.id AND lm.user_id = u.id
           WHERE u.id = ?
           LIMIT 1`,
-    args: [userId],
+    args: [userId, userId],
   });
   const row = result.rows[0];
+  const hasValidLedger = Boolean(
+    row && Number(row.ledger_id) > 0 && Number(row.default_account_id) > 0 && row.role,
+  );
+
+  let ledgerId: number;
+  let ledgerName: string;
+  let ledgerKind: LedgerKind;
+  let role: LedgerRole;
+  let defaultAccountId: number;
+
+  if (hasValidLedger && row) {
+    ledgerId = Number(row.ledger_id);
+    ledgerName = String(row.ledger_name || 'Ví cá nhân');
+    ledgerKind = row.ledger_kind === 'family' || row.ledger_kind === 'business' ? row.ledger_kind : 'personal';
+    role = row.role === 'viewer' || row.role === 'editor' ? row.role : 'owner';
+    defaultAccountId = Number(row.default_account_id);
+  } else {
+    const ensured = await ensureUserLedgerAndAccount(db, userId);
+    ledgerId = ensured.ledgerId;
+    ledgerName = ensured.ledgerName;
+    ledgerKind = ensured.ledgerKind;
+    role = ensured.role;
+    defaultAccountId = ensured.defaultAccountId;
+  }
+
   const primaryPersona: PersonaId = isPersonaId(row?.primary_persona)
     ? row.primary_persona
     : 'speed_tracker';

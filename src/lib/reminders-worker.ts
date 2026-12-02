@@ -1,4 +1,13 @@
 import type { Client } from '@libsql/client';
+import {
+  buildDebtReminders,
+  type DebtDirection,
+  type DebtPaymentKind,
+  type DebtPaymentScheduleInput,
+  type DebtScheduleInput,
+  type DebtType,
+  type InterestRatePeriod,
+} from './debt-schedule.ts';
 import { formatCurrency, getVietnamToday } from './utils.ts';
 
 export type PushSender = (
@@ -115,4 +124,128 @@ export async function processRecurringReminderPushes(db: Client, sendPush: PushS
   }
 
   return { checked: rows.length, sent, failed };
+}
+
+export async function processDebtReminderPushes(db: Client, sendPush: PushSender) {
+  const today = getVietnamToday();
+  const [debtsRes, paymentsRes] = await db.batch(
+    [
+      {
+        sql: `SELECT id, user_id, name, creditor, direction, debt_type, total_amount,
+                     interest_rate, interest_rate_period, statement_day, payment_due_day,
+                     installment_months, installment_amount, remind_days_before,
+                     start_date, due_date, status
+              FROM debts
+              WHERE status = 'active'
+                AND (debt_type IN ('credit', 'installment') OR due_date != '')`,
+        args: [],
+      },
+      {
+        sql: `SELECT dp.id, dp.debt_id, dp.amount, dp.payment_date, dp.payment_kind, dp.period_month, dp.installment_index
+              FROM debt_payments dp
+              JOIN debts d ON d.id = dp.debt_id
+              WHERE d.status = 'active'`,
+        args: [],
+      },
+    ],
+    'read',
+  );
+
+  if (debtsRes.rows.length === 0) return { checked: 0, sent: 0, failed: 0 };
+
+  const paymentsByDebt = new Map<string, DebtPaymentScheduleInput[]>();
+  for (const row of paymentsRes.rows) {
+    const debtId = String(row.debt_id);
+    const list = paymentsByDebt.get(debtId) ?? [];
+    list.push({
+      id: Number(row.id),
+      debt_id: debtId,
+      amount: Number(row.amount) || 0,
+      payment_date: String(row.payment_date || ''),
+      payment_kind: (row.payment_kind === 'interest' || row.payment_kind === 'installment'
+        ? row.payment_kind
+        : 'principal') as DebtPaymentKind,
+      period_month: String(row.period_month || ''),
+      installment_index: Number(row.installment_index) || 0,
+    });
+    paymentsByDebt.set(debtId, list);
+  }
+
+  const debtsByUser = new Map<number, DebtScheduleInput[]>();
+  for (const row of debtsRes.rows) {
+    const ownerId = Number(row.user_id);
+    const list = debtsByUser.get(ownerId) ?? [];
+    list.push({
+      id: Number(row.id),
+      name: String(row.name),
+      creditor: String(row.creditor || ''),
+      direction: (row.direction === 'receivable' ? 'receivable' : 'payable') as DebtDirection,
+      debt_type: (row.debt_type === 'credit' || row.debt_type === 'installment' ? row.debt_type : 'standard') as DebtType,
+      total_amount: Number(row.total_amount) || 0,
+      interest_rate: Number(row.interest_rate) || 0,
+      interest_rate_period: (row.interest_rate_period === 'monthly' ? 'monthly' : 'yearly') as InterestRatePeriod,
+      statement_day: Number(row.statement_day) || 0,
+      payment_due_day: Number(row.payment_due_day) || 0,
+      installment_months: Number(row.installment_months) || 0,
+      installment_amount: Number(row.installment_amount) || 0,
+      remind_days_before: Number(row.remind_days_before ?? 3),
+      start_date: String(row.start_date || ''),
+      due_date: String(row.due_date || ''),
+      status: 'active',
+    });
+    debtsByUser.set(ownerId, list);
+  }
+
+  let checked = 0;
+  let sent = 0;
+  let failed = 0;
+
+  for (const [ownerId, userDebts] of debtsByUser.entries()) {
+    const reminders = buildDebtReminders(userDebts, paymentsByDebt, today, 7).filter(
+      (r) => r.severity === 'overdue' || r.severity === 'due_soon',
+    );
+    for (const rem of reminders) {
+      checked += 1;
+      const occKey = `debt-${rem.debtId}-${rem.kind}-${rem.periodMonth}`;
+      const existing = await db.execute({
+        sql: `SELECT status FROM notification_deliveries
+              WHERE user_id = ? AND kind = 'debt-reminder' AND occurrence_key = ? LIMIT 1`,
+        args: [ownerId, occKey],
+      });
+      if (String(existing.rows[0]?.status) === 'sent') continue;
+
+      const kindTitle = rem.kind === 'interest'
+        ? 'Nhắc trả lãi tín dụng'
+        : rem.kind === 'installment'
+          ? 'Nhắc đóng kỳ trả góp'
+          : 'Nhắc đến hạn công nợ';
+      const timingText = rem.daysUntilDue < 0
+        ? `Quá hạn ${Math.abs(rem.daysUntilDue)} ngày`
+        : rem.daysUntilDue === 0
+          ? 'Đến hạn hôm nay'
+          : `Còn ${rem.daysUntilDue} ngày (${rem.dueDate})`;
+
+      try {
+        const res = await sendPush(ownerId, {
+          title: `${kindTitle}: ${rem.debtName}`,
+          body: `${timingText}${rem.expectedAmount > 0 ? ` · ${formatCurrency(rem.expectedAmount)}` : ''}. Mở app để xác nhận thanh toán.`,
+          url: `/debts/${rem.debtId}`,
+          tag: occKey,
+        });
+        if (res.sent > 0) {
+          await db.execute({
+            sql: `INSERT INTO notification_deliveries (user_id, kind, occurrence_key, status, sent_at)
+                  VALUES (?, 'debt-reminder', ?, 'sent', datetime('now'))
+                  ON CONFLICT(user_id, kind, occurrence_key) DO UPDATE SET status = 'sent', sent_at = datetime('now')`,
+            args: [ownerId, occKey],
+          });
+          sent += 1;
+        }
+      } catch {
+        failed += 1;
+      }
+    }
+  }
+
+  return { checked, sent, failed };
 }

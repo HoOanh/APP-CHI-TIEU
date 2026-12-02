@@ -9,14 +9,15 @@ import { getVietnamToday } from './utils';
 export const DEFAULT_GEMINI_MODELS = [
   { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash Lite' },
   { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash Lite' },
-  { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash Lite' },
+  { id: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash' },
 ] as const;
 
 // Default fallback chain when no custom model is configured:
-// Gemini 3.5 Flash Lite -> Gemini 3.1 Flash Lite -> Gemini 2.5 Flash Lite
+// Gemini 3.5 Flash Lite -> Gemini 3.1 Flash Lite -> Gemini 3.5 Flash
 const MODEL_PRIORITY = DEFAULT_GEMINI_MODELS.map((model) => model.id);
 
-const MODEL_TIMEOUT_MS = 12_000;
+const MODEL_TIMEOUT_MS = 15_000;
+const MEDIA_TIMEOUT_MS = 22_000;
 
 export class AiRateLimitError extends Error {
   status = 429;
@@ -114,7 +115,8 @@ async function callGeminiWithFallback(
     }
   }
   const errors: string[] = [];
-  const modelsToTry = MODEL_PRIORITY.slice(0, 2);
+  const modelsToTry = MODEL_PRIORITY;
+  const hasMedia = parts.some((part) => typeof part === 'object' && 'inlineData' in part);
 
   keyLoop: for (let keyIdx = 0; keyIdx < apiKeys.length; keyIdx++) {
     const apiKey = apiKeys[keyIdx];
@@ -122,7 +124,12 @@ async function callGeminiWithFallback(
 
     for (let modelIdx = 0; modelIdx < modelsToTry.length; modelIdx++) {
       const modelName = modelsToTry[modelIdx];
-      const timeoutMs = modelIdx === 0 ? MODEL_TIMEOUT_MS : 10_000;
+      const timeoutMs = hasMedia ? MEDIA_TIMEOUT_MS : MODEL_TIMEOUT_MS;
+      const thinkingConfig = modelName.startsWith('gemini-3')
+        ? { thinkingLevel: ThinkingLevel.MINIMAL }
+        : modelName.startsWith('gemini-2.5')
+          ? { thinkingBudget: 0 }
+          : undefined;
       try {
         const response = await genAI.models.generateContent({
           model: modelName,
@@ -130,9 +137,7 @@ async function callGeminiWithFallback(
           config: {
             temperature: 0.1,
             httpOptions: { timeout: timeoutMs },
-            thinkingConfig: modelName.startsWith('gemini-3')
-              ? { thinkingLevel: ThinkingLevel.MINIMAL }
-              : { thinkingBudget: 0 },
+            ...(thinkingConfig ? { thinkingConfig } : {}),
           },
         });
         if (response.text) return response.text;
@@ -174,23 +179,35 @@ function parseJsonResponse(text: string): Record<string, unknown> {
   }
 }
 
-function parseJsonArrayResponse(text: string): Record<string, unknown>[] {
-  const cleaned = text.replace(/```json/g, '').replace(/```/g, '').trim();
-  try {
-    const parsed: unknown = JSON.parse(cleaned);
-    if (Array.isArray(parsed)) return parsed as Record<string, unknown>[];
-    if (
-      parsed &&
-      typeof parsed === 'object' &&
-      Array.isArray((parsed as { transactions?: unknown }).transactions)
-    ) {
-      return (parsed as { transactions: Record<string, unknown>[] }).transactions;
+function extractArrayFromParsedJson(parsed: unknown): Record<string, unknown>[] | null {
+  if (Array.isArray(parsed)) return parsed as Record<string, unknown>[];
+  if (parsed && typeof parsed === 'object') {
+    const record = parsed as Record<string, unknown>;
+    if (Array.isArray(record.transactions)) return record.transactions as Record<string, unknown>[];
+    if (Array.isArray(record.items)) return record.items as Record<string, unknown>[];
+    if (Array.isArray(record.data)) return record.data as Record<string, unknown>[];
+    if ('amount' in record && ('description' in record || 'category' in record)) {
+      return [record];
     }
+  }
+  return null;
+}
+
+function parseJsonArrayResponse(text: string): Record<string, unknown>[] {
+  const cleaned = text.replace(/```json/gi, '').replace(/```/g, '').trim();
+  try {
+    const extracted = extractArrayFromParsedJson(JSON.parse(cleaned));
+    if (extracted) return extracted;
   } catch {
-    const match = cleaned.match(/\[[\s\S]*\]/);
-    if (match) {
-      const parsed: unknown = JSON.parse(match[0]);
-      if (Array.isArray(parsed)) return parsed as Record<string, unknown>[];
+    const arrayMatch = cleaned.match(/\[[\s\S]*\]/);
+    if (arrayMatch) {
+      const extracted = extractArrayFromParsedJson(JSON.parse(arrayMatch[0]));
+      if (extracted) return extracted;
+    }
+    const objMatch = cleaned.match(/\{[\s\S]*\}/);
+    if (objMatch) {
+      const extracted = extractArrayFromParsedJson(JSON.parse(objMatch[0]));
+      if (extracted) return extracted;
     }
   }
   throw new Error('Không thể parse danh sách giao dịch từ AI response');
@@ -483,6 +500,142 @@ Chỉ trả về JSON hợp lệ.`;
     amount: Math.abs(Number(parsed.amount)) || 0,
     payment_date: explicitDate || (isValidIsoDate(parsed.payment_date) ? parsed.payment_date : today),
     note: typeof parsed.note === 'string' ? parsed.note.trim() : '',
+  };
+}
+
+export type UnifiedDebtAiAction =
+  | 'create_payable'
+  | 'create_receivable'
+  | 'pay_principal'
+  | 'pay_interest'
+  | 'pay_installment'
+  | 'collect_receivable'
+  | 'none';
+
+export interface ParsedUnifiedDebtAction {
+  action: UnifiedDebtAiAction;
+  debt_name: string;
+  counterparty: string;
+  debt_type: 'standard' | 'credit' | 'installment';
+  amount: number;
+  interest_rate: number;
+  interest_rate_period: 'monthly' | 'yearly';
+  statement_day: number;
+  payment_due_day: number;
+  installment_months: number;
+  installment_amount: number;
+  due_date: string;
+  sync_wallet: boolean;
+  date: string;
+  period_month: string;
+  note: string;
+}
+
+export async function parseUnifiedDebtAction(
+  message: string,
+  activeDebtsSummary: string[],
+  userId?: number,
+  images: TransactionImage[] = [],
+): Promise<ParsedUnifiedDebtAction> {
+  const today = getVietnamToday();
+  const prompt = `Phân tích tin nhắn hoặc ảnh để xác định thao tác CÔNG NỢ (đi vay / mượn tiền / vay tín dụng / trả góp / cho vay / trả nợ / trả lãi / thu nợ).
+Danh sách công nợ hiện có: ${activeDebtsSummary.join('; ') || '(chưa có)'}.
+
+Trả về duy nhất 1 JSON object với các trường:
+- action: một trong:
+  + "create_payable": người dùng ĐI VAY / MƯỢN tiền / mở khoản vay tín dụng / mua trả góp mới
+  + "create_receivable": người dùng CHO AI ĐÓ VAY / MƯỢN tiền
+  + "pay_principal": người dùng TRẢ NỢ gốc cho khoản đi vay hiện có
+  + "pay_interest": người dùng TRẢ LÃI / ĐÓNG LÃI hàng tháng (thường cho vay tín dụng)
+  + "pay_installment": người dùng ĐÓNG / THANH TOÁN KỲ TRẢ GÓP
+  + "collect_receivable": người dùng THU NỢ / NGƯỜI VAY TRẢ LẠI TIỀN
+  + "none": nếu đây là chi tiêu/thu nhập thông thường, KHÔNG liên quan công nợ
+- debt_name: tên ngắn gọn, sạch sẽ (KHÔNG chép lại số tiền, lãi suất hay ngày sao kê vào tên!). Nếu trả/thu nợ hiện có, chọn tên khớp nhất trong danh sách. VD: "Vay tín dụng ACB", "Mượn Vợ", "Trả góp iPhone", "Cho Bạn An mượn".
+- counterparty: tên chủ nợ / ngân hàng / người vay ngắn gọn. VD: "ACB", "Vợ", "VPBank", "Bạn An", "Home Credit".
+- debt_type: "credit" (vay tín dụng, thẻ tín dụng, vay có sao kê/trả lãi hàng tháng — kể cả khi người dùng gõ nhầm thành "tính dụng"), "installment" (trả góp nhiều kỳ/tháng), hoặc "standard" (vay/mượn/cho vay thường).
+- amount: số tiền gốc nguyên dương (k=1000, tr/triệu/củ=1000000). Có thể 0 nếu người dùng chỉ xác nhận đã trả kỳ/lãi mà không nêu số tiền.
+- interest_rate: số phần trăm lãi suất (VD: 1.8 nếu ghi "1.8% tháng", 12 nếu ghi "12%/năm", 0 nếu không nêu).
+- interest_rate_period: "monthly" nếu lãi suất tính theo tháng (VD "1.8% tháng", "1.8%/tháng"), "yearly" nếu tính theo năm hoặc không rõ.
+- statement_day: số nguyên 1..31 nếu có ngày sao kê hàng tháng (VD "sao kê ngày 20" => 20), không có thì 0.
+- payment_due_day: số nguyên 1..31 nếu có ngày hạn trả lãi/trả góp hàng tháng (kể cả khi gõ nhầm "hạng trả ngày 5" => 5), không có thì 0.
+- installment_months: số kỳ trả góp theo tháng (VD "12 tháng" => 12), không phải trả góp thì 0.
+- installment_amount: số tiền trả góp mỗi tháng nếu nêu rõ (VD "mỗi tháng 2tr" => 2000000), không rõ thì 0.
+- due_date: YYYY-MM-DD CHỈ KHI người dùng nêu rõ 1 ngày đáo hạn cụ thể duy nhất (VD "hạn 30/12/2026"); nếu không biết ngày trả hoặc là lịch lặp hàng tháng ("hàng tháng", "tháng sau") thì để "" (chuỗi rỗng).
+- sync_wallet: true nếu khoản vay/cho vay này làm tăng/giảm tiền ví thực tế ngay (BẮT BUỘC true cho các khoản vay tiền mặt, vay tín dụng/thẻ tín dụng như "Vay tín dụng ACB 34tr...", mượn tiền, cho vay tiền; false nếu là mua hàng trả góp chưa xuất tiền mặt một cục, trừ khi người dùng bảo trừ ví; false nếu người dùng ghi rõ không cộng/trừ ví).
+- date: YYYY-MM-DD ngày phát sinh (hôm nay theo Asia/Ho_Chi_Minh là ${today}).
+- period_month: YYYY-MM nếu trả lãi/trả góp cho tháng cụ thể (mặc định "${today.slice(0, 7)}").
+- note: ghi chú tóm tắt các điều khoản quan trọng nếu có (VD "Hạn trả ngày 5 tháng sau hàng tháng"), KHÔNG lặp lại nguyên câu dài dòng.
+
+Ví dụ mẫu:
+1) "vay tính dụng ACB 20tr lãi 1.8% tháng, sao kê ngày 20 và hạng trả ngày 5 tháng sau hàng tháng"
+=> {"action":"create_payable","debt_name":"Vay tín dụng ACB","counterparty":"ACB","debt_type":"credit","amount":20000000,"interest_rate":1.8,"interest_rate_period":"monthly","statement_day":20,"payment_due_day":5,"installment_months":0,"installment_amount":0,"due_date":"","sync_wallet":true,"date":"${today}","period_month":"${today.slice(0, 7)}","note":"Hạn trả ngày 5 tháng sau hàng tháng"}
+2) "mua trả góp iPhone 24tr 12 tháng mỗi tháng 2tr đóng ngày 10"
+=> {"action":"create_payable","debt_name":"Trả góp iPhone","counterparty":"Trả góp","debt_type":"installment","amount":24000000,"interest_rate":0,"interest_rate_period":"yearly","statement_day":0,"payment_due_day":10,"installment_months":12,"installment_amount":2000000,"due_date":"","sync_wallet":false,"date":"${today}","period_month":"${today.slice(0, 7)}","note":"Đóng ngày 10 hàng tháng"}
+
+Tin nhắn: "${message || '(xem ảnh)'}"
+Chỉ trả JSON hợp lệ.`;
+
+  const parts: ContentPart[] = [
+    prompt,
+    ...images.map((image) => ({
+      inlineData: { data: image.base64Data, mimeType: image.mimeType },
+    })),
+  ];
+
+  const text = await callGeminiWithFallback(parts, userId);
+  const parsed = parseJsonResponse(text);
+  const explicitDate = resolveMentionedDate(message);
+  const validActions: UnifiedDebtAiAction[] = [
+    'create_payable',
+    'create_receivable',
+    'pay_principal',
+    'pay_interest',
+    'pay_installment',
+    'collect_receivable',
+    'none',
+  ];
+  const rawAction = String(parsed.action || 'none') as UnifiedDebtAiAction;
+  const action: UnifiedDebtAiAction = validActions.includes(rawAction) ? rawAction : 'none';
+  const debtType = parsed.debt_type === 'credit' || parsed.debt_type === 'installment'
+    ? parsed.debt_type
+    : 'standard';
+  const interestPeriod = parsed.interest_rate_period === 'monthly' || (debtType === 'credit' && parsed.interest_rate_period !== 'yearly')
+    ? 'monthly'
+    : 'yearly';
+  const periodMonth = typeof parsed.period_month === 'string' && /^\d{4}-\d{2}$/.test(parsed.period_month)
+    ? parsed.period_month
+    : today.slice(0, 7);
+  const clampDay = (val: unknown) => {
+    const n = Math.round(Number(val) || 0);
+    return n >= 1 && n <= 31 ? n : 0;
+  };
+
+  const explicitNoWalletSync = /không\s+(?:cộng|trừ|đồng\s+bộ)\s+ví|chỉ\s+theo\s+dõi/iu.test(message);
+  const syncWallet = explicitNoWalletSync
+    ? false
+    : debtType === 'installment'
+      ? parsed.sync_wallet === true
+      : debtType === 'credit'
+        ? true
+        : parsed.sync_wallet !== false;
+
+  return {
+    action,
+    debt_name: String(parsed.debt_name || '').trim().slice(0, 120),
+    counterparty: String(parsed.counterparty || '').trim().slice(0, 120),
+    debt_type: debtType,
+    amount: Math.max(0, Math.round(Math.abs(Number(parsed.amount)) || 0)),
+    interest_rate: Math.max(0, Math.min(1000, Number(parsed.interest_rate) || 0)),
+    interest_rate_period: interestPeriod,
+    statement_day: clampDay(parsed.statement_day),
+    payment_due_day: clampDay(parsed.payment_due_day),
+    installment_months: Math.max(0, Math.min(600, Math.round(Number(parsed.installment_months) || 0))),
+    installment_amount: Math.max(0, Math.round(Math.abs(Number(parsed.installment_amount)) || 0)),
+    due_date: isValidIsoDate(parsed.due_date) ? parsed.due_date : '',
+    sync_wallet: syncWallet,
+    date: explicitDate || (isValidIsoDate(parsed.date) ? parsed.date : today),
+    period_month: periodMonth,
+    note: typeof parsed.note === 'string' ? parsed.note.trim().slice(0, 500) : '',
   };
 }
 

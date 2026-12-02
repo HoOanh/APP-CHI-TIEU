@@ -5,7 +5,15 @@ import {
   findChatTransactionDate,
   parseSimpleChatTransaction,
 } from './chat-transaction-text';
-import { recordDebtPaymentWithSync } from './debt-payments-sync';
+import {
+  hasDebtKeyword,
+  matchActiveDebt,
+  parseFastPathDebtMessage,
+  type ActiveDebtCandidate,
+  type FastPathDebtAction,
+} from './debt-chat-parser';
+import { createDebtWithOptionalSync, recordDebtPaymentWithSync, type SyncedExpenseSummary } from './debt-payments-sync';
+import { estimateMonthlyInterest, type DebtPaymentKind } from './debt-schedule';
 import { findChatTransactions, saveChatTransactions } from './expense-chat';
 import {
   normalizeMerchantKeyword,
@@ -20,8 +28,8 @@ import {
   AiRateLimitError,
   analyzeTransactions,
   correctPendingTransactions,
-  parseDebtPayment,
   parseTransactionsText,
+  parseUnifiedDebtAction,
   type ParsedTransaction,
   type PendingTransactionForCorrection,
 } from './gemini';
@@ -55,6 +63,28 @@ export interface ChatPipelineInput {
   source?: 'chat' | 'voice' | 'shortcut';
 }
 
+export interface ChatDebtReceiptData {
+  action?: 'created_payable' | 'created_receivable' | 'paid_principal' | 'paid_interest' | 'paid_installment' | 'collected_receivable';
+  debt_id: number;
+  debt_name: string;
+  creditor: string;
+  direction: 'payable' | 'receivable';
+  debt_type?: 'standard' | 'credit' | 'installment';
+  interest_rate?: number;
+  interest_rate_period?: 'monthly' | 'yearly';
+  statement_day?: number;
+  payment_due_day?: number;
+  installment_months?: number;
+  installment_amount?: number;
+  payment_kind?: DebtPaymentKind;
+  period_month?: string;
+  amount: number;
+  paid_amount: number;
+  remaining: number;
+  status: 'active' | 'completed';
+  account_name: string | null;
+}
+
 export interface ChatPipelineOutput {
   status: number;
   body: {
@@ -75,24 +105,12 @@ export interface ChatPipelineOutput {
       debtName: string;
       creditor: string;
     };
-    receiptData?: {
-      debt_id: number;
-      debt_name: string;
-      creditor: string;
-      direction: 'payable' | 'receivable';
-      amount: number;
-      paid_amount: number;
-      remaining: number;
-      status: 'active' | 'completed';
-      account_name: string | null;
-    };
+    receiptData?: ChatDebtReceiptData;
     correction?: boolean;
     error?: string;
   };
   headers?: Record<string, string>;
 }
-
-const DEBT_INTENT_PATTERN = /(?<![\p{L}\p{N}])(?:trả nợ|thu nợ|góp nợ|thanh toán nợ|đóng tiền nợ|trả góp)(?![\p{L}\p{N}])/iu;
 
 export async function processChatSubmission(input: ChatPipelineInput): Promise<ChatPipelineOutput> {
   const {
@@ -100,7 +118,6 @@ export async function processChatSubmission(input: ChatPipelineInput): Promise<C
     userId,
     message,
     images,
-    mode = 'auto',
     requestId = null,
     correctionContext = [],
     source = 'chat',
@@ -148,62 +165,9 @@ export async function processChatSubmission(input: ChatPipelineInput): Promise<C
       };
     }
 
-    // Load active accounts in ledger for account assignment & transfer matching
-    const accountsRes = await db.execute({
-      sql: `SELECT id, name, is_default
-            FROM accounts
-            WHERE ledger_id = ? AND archived = 0
-            ORDER BY is_default DESC, id ASC`,
-      args: [ctx.ledgerId],
-    });
-    const accounts: FastPathAccount[] = accountsRes.rows.map((r) => ({
-      id: Number(r.id),
-      name: String(r.name),
-      isDefault: Number(r.is_default) === 1,
-    }));
-    const selectedAccountId = input.accountId && accounts.some((a) => a.id === input.accountId)
-      ? input.accountId
-      : ctx.defaultAccountId;
-
-    // 1. Check Debt branch (explicit mode='debt' or clear debt intent when active debts exist)
-    const wantsDebt = mode === 'debt' || (mode === 'auto' && DEBT_INTENT_PATTERN.test(message));
-    if (wantsDebt) {
-      const debtCheck = mode === 'debt'
-        ? { hasActive: true }
-        : {
-            hasActive: (await db.execute({
-              sql: "SELECT 1 FROM debts WHERE (ledger_id = ? OR (ledger_id IS NULL AND user_id = ?)) AND status = 'active' LIMIT 1",
-              args: [ctx.ledgerId, userId],
-            })).rows.length > 0,
-          };
-      if (debtCheck.hasActive) {
-        await assertLedgerAccess(db, userId, ctx.ledgerId, 'editor');
-        const debtOut = await handleDebtIntent({
-          db,
-          userId,
-          ledgerId: ctx.ledgerId,
-          accountId: selectedAccountId,
-          message,
-          images,
-          source,
-        });
-        if (debtOut.status === 201 && debtOut.body.receiptData) {
-          void notifyOtherLedgerMembers(db, sendPushToUser, {
-            ledgerId: ctx.ledgerId,
-            actorUserId: userId,
-            actorName: await getActorName(),
-            title: `Sổ "${grant.ledgerName}" vừa cập nhật công nợ`,
-            body: debtOut.body.message || debtOut.body.receiptData.debt_name,
-            url: '/debts',
-          }).catch(() => {});
-        }
-        return debtOut;
-      }
-    }
-
     const today = getVietnamToday();
 
-    // 2. Check Financial Q&A branch (pure text question)
+    // 1. Check Financial Q&A branch first (pure text question)
     if (!images.length && !correctionContext.length && isFinancialQuestion(message)) {
       const qa = await answerFinancialQuestion(db, userId, ctx.ledgerId, message);
       return {
@@ -217,10 +181,10 @@ export async function processChatSubmission(input: ChatPipelineInput): Promise<C
       };
     }
 
-    // 3. Enforce editor access before any write / AI expense parsing path
+    // 2. Enforce editor access before any write / parsing path
     await assertLedgerAccess(db, userId, ctx.ledgerId, 'editor');
 
-    // 4. Reject ambiguous edit-old-transaction instructions via chat
+    // 3. Reject ambiguous edit-old-transaction instructions via chat
     if (
       requestId
       && !images.length
@@ -232,9 +196,158 @@ export async function processChatSubmission(input: ChatPipelineInput): Promise<C
       };
     }
 
-    // 4. Check Fast-Path Transfer ("chuyển 2tr từ Ngân hàng sang Ví chính")
-    if (!images.length && !correctionContext.length) {
-      const transfer = parseFastPathTransfer({ message, today, accounts });
+    // 4. Load active accounts and active debts in one batch
+    const [accountsRes, activeDebtsRes] = await db.batch(
+      [
+        {
+          sql: `SELECT id, name, is_default
+                FROM accounts
+                WHERE ledger_id = ? AND archived = 0
+                ORDER BY is_default DESC, id ASC`,
+          args: [ctx.ledgerId],
+        },
+        {
+          sql: `SELECT d.id, d.name, d.creditor, d.direction, d.debt_type,
+                       d.total_amount, d.interest_rate, d.interest_rate_period,
+                       d.installment_amount, d.installment_months,
+                       COALESCE((
+                         SELECT SUM(CASE WHEN COALESCE(dp.payment_kind, 'principal') != 'interest' THEN dp.amount ELSE 0 END)
+                         FROM debt_payments dp WHERE dp.debt_id = d.id
+                       ), 0) AS paid_amount
+                FROM debts d
+                WHERE (d.ledger_id = ? OR (d.ledger_id IS NULL AND d.user_id = ?))
+                  AND d.status = 'active'
+                ORDER BY d.created_at DESC`,
+          args: [ctx.ledgerId, userId],
+        },
+      ],
+      'read',
+    );
+
+    const accounts: FastPathAccount[] = accountsRes.rows.map((r) => ({
+      id: Number(r.id),
+      name: String(r.name),
+      isDefault: Number(r.is_default) === 1,
+    }));
+    const selectedAccountId = input.accountId && accounts.some((a) => a.id === input.accountId)
+      ? input.accountId
+      : ctx.defaultAccountId;
+
+    const activeDebts: ActiveDebtCandidate[] = activeDebtsRes.rows.map((r) => ({
+      id: Number(r.id),
+      name: String(r.name),
+      creditor: String(r.creditor || ''),
+      direction: r.direction === 'receivable' ? 'receivable' : 'payable',
+      debtType: r.debt_type === 'credit' || r.debt_type === 'installment' ? r.debt_type : 'standard',
+      totalAmount: Number(r.total_amount) || 0,
+      paidAmount: Number(r.paid_amount) || 0,
+      interestRate: Number(r.interest_rate) || 0,
+      interestRatePeriod: r.interest_rate_period === 'monthly' ? 'monthly' : 'yearly',
+      installmentAmount: Number(r.installment_amount) || 0,
+      installmentMonths: Number(r.installment_months) || 0,
+    }));
+
+    const isCorrection = !images.length && correctionContext.length > 0;
+    const isNewText = !images.length && !isCorrection;
+    const hashtagInfo = isNewText
+      ? extractHashtagsFromText(message)
+      : { tags: [], cleanedText: message, hasReimburseHint: false };
+    const parsedMessage = hashtagInfo.cleanedText || message;
+    const defaultReimburseStatus: 'none' | 'pending' = hashtagInfo.hasReimburseHint ? 'pending' : 'none';
+
+    const dateMention = isNewText ? findChatTransactionDate(parsedMessage, today) : undefined;
+    if (dateMention?.date === null) {
+      return { status: 422, body: { error: 'Ngày giao dịch không hợp lệ. Kiểm tra lại ngày/tháng.' } };
+    }
+
+    // 5. UNIFIED DEBT & LENDING INTENT (0ms fast-path first, then AI fallback if debt keywords exist)
+    if (isNewText && parsedMessage) {
+      const fastDebt = parseFastPathDebtMessage(parsedMessage, today, activeDebts);
+      if (fastDebt) {
+        const fastDebtOut = await executeFastPathDebtAction({
+          db,
+          userId,
+          ledgerId: ctx.ledgerId,
+          defaultAccountId: ctx.defaultAccountId,
+          accountId: selectedAccountId,
+          action: fastDebt,
+          requestId,
+          source,
+          fastPath: true,
+        });
+        if (fastDebtOut) {
+          notifyDebtUpdate({
+            db,
+            ledgerId: ctx.ledgerId,
+            ledgerName: grant.ledgerName,
+            userId,
+            getActorName,
+            message: fastDebtOut.body.message || '',
+          });
+          return fastDebtOut;
+        }
+      }
+    }
+
+    const hasDebtIntent = Boolean(parsedMessage && hasDebtKeyword(parsedMessage));
+    if (!isCorrection && (input.mode === 'debt' || hasDebtIntent)) {
+      const debtSummaries = activeDebts.map((d) => {
+        const dir = d.direction === 'receivable' ? 'Cho vay' : 'Đi vay';
+        const kind = d.debtType === 'credit' ? 'Tín dụng' : d.debtType === 'installment' ? 'Trả góp' : 'Thường';
+        return `[${dir}/${kind}] ${d.name} (${d.creditor}) - còn ${formatCurrency(Math.max(0, d.totalAmount - d.paidAmount))}`;
+      });
+      let aiDebtFailed = false;
+      const aiDebt = await parseUnifiedDebtAction(
+        parsedMessage || message,
+        debtSummaries,
+        userId,
+        images.map((img) => ({ base64Data: img.base64Data, mimeType: img.mimeType })),
+      ).catch((err: unknown) => {
+        if (err instanceof AiRateLimitError) throw err;
+        console.warn('[chat] parseUnifiedDebtAction failed:', err);
+        aiDebtFailed = true;
+        return null;
+      });
+
+      if (aiDebt && aiDebt.action !== 'none') {
+        const aiOut = await executeAiDebtAction({
+          db,
+          userId,
+          ledgerId: ctx.ledgerId,
+          defaultAccountId: ctx.defaultAccountId,
+          accountId: selectedAccountId,
+          aiDebt,
+          activeDebts,
+          requestId,
+          source,
+          rawMessage: message,
+        });
+        if (aiOut) {
+          notifyDebtUpdate({
+            db,
+            ledgerId: ctx.ledgerId,
+            ledgerName: grant.ledgerName,
+            userId,
+            getActorName,
+            message: aiOut.body.message || '',
+          });
+          return aiOut;
+        }
+      }
+
+      if (aiDebtFailed && hasDebtIntent) {
+        return {
+          status: 502,
+          body: {
+            error: 'AI chưa phân tích được ghi chú công nợ lúc này. Hãy thử lại hoặc kiểm tra API key AI trong Cài đặt.',
+          },
+        };
+      }
+    }
+
+    // 6. Check Fast-Path Transfer ("chuyển 2tr từ Ngân hàng sang Ví chính")
+    if (isNewText) {
+      const transfer = parseFastPathTransfer({ message: parsedMessage, today, accounts });
       if (transfer) {
         const reqKey = requestId ? `chat:${requestId}:0` : null;
         const insertRes = await db.batch([
@@ -299,7 +412,7 @@ export async function processChatSubmission(input: ChatPipelineInput): Promise<C
       }
     }
 
-    // 5. Load categories, budget jars (active ledger & current month), merchant_rules & recent history
+    // 7. Load categories, budget jars (active ledger & current month), merchant_rules & recent history
     const currentMonth = today.slice(0, 7);
     const [categoriesResult, budgetCategoriesResult, rulesResult, historyResult] = await db.batch([
       {
@@ -378,18 +491,7 @@ export async function processChatSubmission(input: ChatPipelineInput): Promise<C
     }
     const defaultIncome = categories.find((c) => c.name === 'Thu nhập') ?? categories.find((c) => c.kind === 'income');
 
-    const isCorrection = !images.length && correctionContext.length > 0;
-    const isNewText = !images.length && !isCorrection;
-    const hashtagInfo = isNewText ? extractHashtagsFromText(message) : { tags: [], cleanedText: message, hasReimburseHint: false };
-    const parsedMessage = hashtagInfo.cleanedText || message;
-    const defaultReimburseStatus: 'none' | 'pending' = hashtagInfo.hasReimburseHint ? 'pending' : 'none';
-
-    const dateMention = isNewText ? findChatTransactionDate(parsedMessage, today) : undefined;
-    if (dateMention?.date === null) {
-      return { status: 422, body: { error: 'Ngày giao dịch không hợp lệ. Kiểm tra lại ngày/tháng.' } };
-    }
-
-    // 5b. SMART SPLIT 0ms ("lẩu 800k chia 4, mình trả" -> expense 200k + receivable debt 600k)
+    // 7b. SMART SPLIT 0ms ("lẩu 800k chia 4, mình trả" -> expense 200k + receivable debt 600k)
     if (isNewText && requestId) {
       const splitMatch = parseSmartSplitMessage(parsedMessage, today);
       if (splitMatch) {
@@ -523,7 +625,7 @@ export async function processChatSubmission(input: ChatPipelineInput): Promise<C
       }
     }
 
-    // 6. FAST-PATH 0ms check (skip LLM completely when 100% confident!)
+    // 8. FAST-PATH 0ms check (skip LLM completely when 100% confident!)
     if (isNewText && requestId) {
       const fastHistory = historyResult.rows.flatMap((row) => {
         if (!row.category_id || !row.category_name) return [];
@@ -614,7 +716,7 @@ export async function processChatSubmission(input: ChatPipelineInput): Promise<C
       }
     }
 
-    // 7. Full AI parsing path
+    // 9. Full AI parsing path
     const seenHistoryKeys = new Set<string>();
     const historyLines: string[] = [];
     for (const row of historyResult.rows) {
@@ -634,11 +736,14 @@ export async function processChatSubmission(input: ChatPipelineInput): Promise<C
       incomeCategories: categories.map((c) => c.name),
     };
 
-    const simpleInput = isNewText ? parseSimpleChatTransaction(message, today) : null;
-    const mealFallback: ParsedTransaction[] = simpleInput
-      && /^(?:ăn sáng|ăn trưa|ăn tối|cà phê|mua cà phê|uống cà phê)(?=\s|$)/iu.test(simpleInput.description)
-      && !/\b(?:bao nhiêu|có nên|hay|khoảng|tầm)\b/iu.test(simpleInput.description)
-      ? [{ ...simpleInput, category: 'Ăn uống', type: 'expense', merchant: '' }]
+    const simpleInput = isNewText ? parseSimpleChatTransaction(parsedMessage, today) : null;
+    const simpleFallback: ParsedTransaction[] = simpleInput
+      ? [{
+          ...simpleInput,
+          category: guessSimpleFallbackCategory(simpleInput.description, expenseCategories, categories),
+          type: /^(?:nhận|thu|lương|thưởng|hoàn tiền)\b/iu.test(simpleInput.description) ? 'income' : 'expense',
+          merchant: '',
+        }]
       : [];
 
     const parsedTransactions = isCorrection
@@ -651,13 +756,13 @@ export async function processChatSubmission(input: ChatPipelineInput): Promise<C
             historyContext,
             userId,
           )
-        : await parseTransactionsText(message, categoryPolicy, historyContext, userId).catch((err: unknown) => {
-            if (err instanceof AiRateLimitError || !mealFallback.length) throw err;
-            console.warn('[chat] AI text parsing failed, using explicit meal fields');
-            return mealFallback;
+        : await parseTransactionsText(parsedMessage, categoryPolicy, historyContext, userId).catch((err: unknown) => {
+            if (err instanceof AiRateLimitError || !simpleFallback.length) throw err;
+            console.warn('[chat] AI text parsing failed, using deterministic simpleInput fallback');
+            return simpleFallback;
           });
 
-    const parsed = parsedTransactions.length ? parsedTransactions : mealFallback;
+    const parsed = parsedTransactions.length ? parsedTransactions : simpleFallback;
     if (!parsed.length) {
       return { status: 400, body: { error: 'Không thể xác định giao dịch. Vui lòng thử lại.' } };
     }
@@ -674,7 +779,7 @@ export async function processChatSubmission(input: ChatPipelineInput): Promise<C
       const explicit = parsed.length === 1 ? simpleInput : null;
       const amount = explicit?.amount ?? transaction.amount;
       const description = cleanTransactionDescription(explicit?.description ?? transaction.description, amount, today)
-        || (parsed.length === 1 ? cleanTransactionDescription(message, amount, today) : '')
+        || (parsed.length === 1 ? cleanTransactionDescription(parsedMessage, amount, today) : '')
         || (transaction.type === 'income' ? 'Thu nhập' : 'Chi tiêu');
       const normalizedCategory = transaction.category.trim().toLocaleLowerCase('vi');
       const allowedCategories = transaction.type === 'expense' ? expenseCategories : categories;
@@ -824,99 +929,382 @@ export async function processChatSubmission(input: ChatPipelineInput): Promise<C
   }
 }
 
-async function handleDebtIntent(input: {
+async function recordChatRequestIdempotency(
+  db: Client,
+  userId: number,
+  requestId: string | null,
+  syncedExpenseId: number | null,
+) {
+  if (!requestId) return;
+  const stmts: Array<{ sql: string; args: Array<string | number> }> = [
+    {
+      sql: `INSERT INTO expense_chat_requests (user_id, request_id) VALUES (?, ?)
+            ON CONFLICT(user_id, request_id) DO NOTHING`,
+      args: [userId, requestId],
+    },
+  ];
+  if (syncedExpenseId && syncedExpenseId > 0) {
+    stmts.push({
+      sql: 'UPDATE expenses SET client_request_id = ? WHERE id = ? AND client_request_id IS NULL',
+      args: [`chat:${requestId}:0`, syncedExpenseId],
+    });
+  }
+  await db.batch(stmts, 'write');
+}
+
+function formatSyncedTransactionsForChat(synced: SyncedExpenseSummary | null) {
+  if (!synced) return [];
+  return [
+    {
+      id: synced.id,
+      amount: synced.amount,
+      description: synced.description,
+      note: synced.note,
+      category_id: synced.category_id,
+      category_name: synced.category_name || UNCLASSIFIED_EXPENSE,
+      account_id: synced.account_id,
+      account_name: synced.account_name,
+      expense_date: synced.expense_date,
+      type: synced.type,
+      in_budget_jar: false,
+      is_unplanned: false,
+    },
+  ];
+}
+
+async function executeFastPathDebtAction(input: {
   db: Client;
   userId: number;
   ledgerId: number;
+  defaultAccountId: number;
   accountId: number;
-  message: string;
-  images: ChatImagePayload[];
+  action: FastPathDebtAction;
+  requestId: string | null;
   source: 'chat' | 'voice' | 'shortcut';
-}): Promise<ChatPipelineOutput> {
-  const { db, userId, ledgerId, accountId, message, images, source } = input;
-  const debtsRes = await db.execute({
-    sql: `SELECT id, name, creditor, direction
-          FROM debts
-          WHERE (ledger_id = ? OR (ledger_id IS NULL AND user_id = ?))
-            AND status = 'active'
-          ORDER BY created_at DESC`,
-    args: [ledgerId, userId],
-  });
-  const debts = debtsRes.rows.map((r) => ({
-    id: String(r.id),
-    name: String(r.name),
-    creditor: String(r.creditor),
-    direction: r.direction === 'receivable' ? 'receivable' : 'payable',
-  }));
-  if (!debts.length) {
+  fastPath: boolean;
+}): Promise<ChatPipelineOutput | null> {
+  const { db, userId, ledgerId, defaultAccountId, accountId, action, requestId, source, fastPath } = input;
+
+  if (action.action === 'create_payable' || action.action === 'create_receivable') {
+    const direction = action.action === 'create_receivable' ? 'receivable' : 'payable';
+    const created = await createDebtWithOptionalSync({
+      db,
+      userId,
+      ledgerId,
+      defaultAccountId,
+      accountId,
+      direction,
+      debtType: 'standard',
+      name: action.debtName,
+      creditor: action.counterparty,
+      totalAmount: action.amount,
+      startDate: action.date,
+      dueDate: '',
+      note: action.note,
+      syncToExpense: true,
+      source,
+    });
+    await recordChatRequestIdempotency(db, userId, requestId, created.initialExpenseId);
+
+    const summaryMsg = direction === 'payable'
+      ? `Đã ghi công nợ phải trả "${created.name}" (${formatCurrency(created.totalAmount)}) và cộng +${formatCurrency(created.totalAmount)} vào ví.`
+      : `Đã ghi khoản cho vay "${created.name}" (${formatCurrency(created.totalAmount)}) và trừ −${formatCurrency(created.totalAmount)} khỏi ví.`;
+
     return {
-      status: 404,
-      body: { error: 'Bạn chưa có khoản công nợ nào đang theo dõi. Hãy tạo khoản nợ trong mục Công nợ trước.' },
+      status: 201,
+      body: {
+        saved: true,
+        intent: 'debt',
+        fast_path: fastPath,
+        message: summaryMsg,
+        receiptData: {
+          action: direction === 'payable' ? 'created_payable' : 'created_receivable',
+          debt_id: created.debtId,
+          debt_name: created.name,
+          creditor: created.creditor,
+          direction,
+          payment_kind: 'principal',
+          amount: created.totalAmount,
+          paid_amount: 0,
+          remaining: created.totalAmount,
+          status: 'active',
+          account_name: created.accountName,
+        },
+        transactions: formatSyncedTransactionsForChat(created.syncedExpense),
+      },
     };
   }
 
-  const parsed = await parseDebtPayment(
-    message,
-    debts.map((d) => `${d.name} (${d.creditor})`),
-    userId,
-    images.map((img) => ({ base64Data: img.base64Data, mimeType: img.mimeType })),
-  );
-  if (!parsed.debt_name || !Number.isFinite(parsed.amount) || parsed.amount <= 0) {
-    return {
-      status: 422,
-      body: { error: 'Không nhận diện được khoản nợ hoặc số tiền thanh toán. Vui lòng nhập rõ tên khoản nợ và số tiền.' },
-    };
+  const payAction = action;
+  if (
+    payAction.action !== 'pay_principal'
+    && payAction.action !== 'pay_interest'
+    && payAction.action !== 'pay_installment'
+    && payAction.action !== 'collect_receivable'
+  ) {
+    return null;
   }
 
-  const needle = parsed.debt_name.normalize('NFC').toLocaleLowerCase('vi');
-  const matched =
-    debts.find((d) => d.name.normalize('NFC').toLocaleLowerCase('vi') === needle)
-    ?? debts.find((d) => d.name.normalize('NFC').toLocaleLowerCase('vi').includes(needle) || needle.includes(d.name.normalize('NFC').toLocaleLowerCase('vi')))
-    ?? debts.find((d) => d.creditor.normalize('NFC').toLocaleLowerCase('vi').includes(needle));
-
-  if (!matched) {
-    return {
-      status: 404,
-      body: { error: `Không tìm thấy khoản công nợ khớp với "${parsed.debt_name}".` },
-    };
+  if (!payAction.matchedDebt || payAction.amount <= 0) {
+    return null;
   }
+
+  const paymentKind: DebtPaymentKind =
+    payAction.action === 'pay_interest'
+      ? 'interest'
+      : payAction.action === 'pay_installment'
+        ? 'installment'
+        : 'principal';
 
   const result = await recordDebtPaymentWithSync({
     db,
     userId,
-    debtId: matched.id,
-    amount: Math.round(parsed.amount),
-    paymentDate: parsed.payment_date || getVietnamToday(),
-    note: parsed.note || `Ghi qua ${source === 'shortcut' ? 'Shortcuts' : 'AI Chat'}`,
+    ledgerId,
+    defaultAccountId,
+    debtId: payAction.matchedDebt.id,
+    amount: Math.round(payAction.amount),
+    paymentDate: payAction.date,
+    paymentKind,
+    periodMonth: payAction.periodMonth,
+    note: payAction.note,
     accountId,
     syncToExpense: true,
     source,
   });
+  if (!result) return null;
 
-  if (!result) {
-    return { status: 404, body: { error: 'Không tìm thấy khoản công nợ.' } };
-  }
+  await recordChatRequestIdempotency(db, userId, requestId, result.expenseId);
 
-  const verb = result.direction === 'receivable' ? 'Đã ghi nhận thu nợ' : 'Đã ghi nhận trả nợ';
+  const verb =
+    paymentKind === 'interest'
+      ? `Đã ghi nhận trả lãi (${payAction.periodMonth})`
+      : paymentKind === 'installment'
+        ? `Đã ghi nhận trả góp (${payAction.periodMonth})`
+        : result.direction === 'receivable'
+          ? 'Đã ghi nhận thu nợ'
+          : 'Đã ghi nhận trả nợ';
+
   return {
     status: 201,
     body: {
       saved: true,
       intent: 'debt',
-      message: `${verb} ${formatCurrency(result.amount)} cho "${result.debtName}" (còn lại ${formatCurrency(result.remaining)}).`,
+      fast_path: fastPath,
+      message: `${verb} ${formatCurrency(result.amount)} cho "${result.debtName}" (gốc còn ${formatCurrency(result.remaining)}).`,
       receiptData: {
+        action:
+          paymentKind === 'interest'
+            ? 'paid_interest'
+            : paymentKind === 'installment'
+              ? 'paid_installment'
+              : result.direction === 'receivable'
+                ? 'collected_receivable'
+                : 'paid_principal',
         debt_id: result.debtId,
         debt_name: result.debtName,
         creditor: result.creditor,
         direction: result.direction,
+        payment_kind: paymentKind,
+        period_month: result.periodMonth,
         amount: result.amount,
         paid_amount: result.totalPaid,
         remaining: result.remaining,
         status: result.status,
         account_name: result.accountName,
       },
+      transactions: formatSyncedTransactionsForChat(result.syncedExpense),
     },
   };
+}
+
+async function executeAiDebtAction(input: {
+  db: Client;
+  userId: number;
+  ledgerId: number;
+  defaultAccountId: number;
+  accountId: number;
+  aiDebt: Awaited<ReturnType<typeof parseUnifiedDebtAction>>;
+  activeDebts: ActiveDebtCandidate[];
+  requestId: string | null;
+  source: 'chat' | 'voice' | 'shortcut';
+  rawMessage: string;
+}): Promise<ChatPipelineOutput | null> {
+  const { aiDebt, activeDebts } = input;
+  if (aiDebt.action === 'none') return null;
+
+  if (aiDebt.action === 'create_payable' || aiDebt.action === 'create_receivable') {
+    if (aiDebt.amount <= 0) return null;
+    const direction = aiDebt.action === 'create_receivable' ? 'receivable' : 'payable';
+    const counterparty = aiDebt.counterparty || aiDebt.debt_name || 'Đối tác';
+    const debtName = aiDebt.debt_name || (direction === 'payable' ? `Mượn ${counterparty}` : `Cho ${counterparty} mượn`);
+    const created = await createDebtWithOptionalSync({
+      db: input.db,
+      userId: input.userId,
+      ledgerId: input.ledgerId,
+      defaultAccountId: input.defaultAccountId,
+      accountId: input.accountId,
+      direction,
+      debtType: direction === 'receivable' ? 'standard' : aiDebt.debt_type,
+      name: debtName,
+      creditor: counterparty,
+      totalAmount: aiDebt.amount,
+      interestRate: aiDebt.interest_rate,
+      interestRatePeriod: aiDebt.interest_rate_period,
+      statementDay: aiDebt.statement_day,
+      paymentDueDay: aiDebt.payment_due_day,
+      installmentMonths: aiDebt.installment_months,
+      installmentAmount: aiDebt.installment_amount,
+      startDate: aiDebt.date,
+      dueDate: aiDebt.due_date,
+      note: aiDebt.note,
+      syncToExpense: aiDebt.sync_wallet,
+      source: input.source,
+    });
+    await recordChatRequestIdempotency(input.db, input.userId, input.requestId, created.initialExpenseId);
+
+    const detailBits: string[] = [];
+    if (created.interestRate > 0) {
+      detailBits.push(`lãi ${created.interestRate}%/${created.interestRatePeriod === 'monthly' ? 'tháng' : 'năm'}`);
+    }
+    if (created.statementDay > 0) detailBits.push(`sao kê ngày ${created.statementDay}`);
+    if (created.paymentDueDay > 0) detailBits.push(`hạn trả ngày ${created.paymentDueDay}`);
+    if (created.debtType === 'installment' && created.installmentMonths > 0) {
+      detailBits.push(`${created.installmentMonths} kỳ`);
+    }
+    const detailSuffix = detailBits.length ? ` (${detailBits.join(', ')})` : '';
+    const syncText = created.syncedExpense
+      ? direction === 'payable'
+        ? ` và cộng +${formatCurrency(created.totalAmount)} vào ví`
+        : ` và trừ −${formatCurrency(created.totalAmount)} khỏi ví`
+      : '';
+    const summaryMsg = direction === 'payable'
+      ? `Đã ghi khoản vay "${created.name}" (${formatCurrency(created.totalAmount)})${detailSuffix}${syncText}.`
+      : `Đã ghi khoản cho vay "${created.name}" (${formatCurrency(created.totalAmount)})${detailSuffix}${syncText}.`;
+
+    return {
+      status: 201,
+      body: {
+        saved: true,
+        intent: 'debt',
+        fast_path: false,
+        message: summaryMsg,
+        receiptData: {
+          action: direction === 'payable' ? 'created_payable' : 'created_receivable',
+          debt_id: created.debtId,
+          debt_name: created.name,
+          creditor: created.creditor,
+          direction,
+          debt_type: created.debtType,
+          interest_rate: created.interestRate,
+          interest_rate_period: created.interestRatePeriod,
+          statement_day: created.statementDay,
+          payment_due_day: created.paymentDueDay,
+          installment_months: created.installmentMonths,
+          installment_amount: created.installmentAmount,
+          payment_kind: 'principal',
+          amount: created.totalAmount,
+          paid_amount: 0,
+          remaining: created.totalAmount,
+          status: 'active',
+          account_name: created.accountName,
+        },
+        transactions: formatSyncedTransactionsForChat(created.syncedExpense),
+      },
+    };
+  }
+
+  const preferDirection = aiDebt.action === 'collect_receivable' ? 'receivable' : 'payable';
+  const preferType = aiDebt.action === 'pay_interest'
+    ? 'credit'
+    : aiDebt.action === 'pay_installment'
+      ? 'installment'
+      : undefined;
+  const matched = matchActiveDebt(
+    aiDebt.debt_name || aiDebt.counterparty,
+    activeDebts,
+    preferDirection,
+    preferType,
+  );
+  if (!matched) {
+    return {
+      status: 404,
+      body: {
+        error: aiDebt.debt_name
+          ? `Không tìm thấy khoản công nợ khớp với "${aiDebt.debt_name}".`
+          : 'Bạn chưa có khoản công nợ phù hợp đang theo dõi.',
+      },
+    };
+  }
+
+  let amount = aiDebt.amount;
+  if (amount <= 0 && aiDebt.action === 'pay_installment' && matched.installmentAmount > 0) {
+    amount = Math.round(matched.installmentAmount);
+  }
+  if (amount <= 0 && aiDebt.action === 'pay_interest') {
+    amount = estimateMonthlyInterest(
+      Math.max(0, matched.totalAmount - matched.paidAmount),
+      matched.interestRate,
+      matched.interestRatePeriod,
+    );
+  }
+  if (amount <= 0) {
+    return {
+      status: 422,
+      body: { error: `Chưa xác định được số tiền cho khoản "${matched.name}". Vui lòng nhập kèm số tiền.` },
+    };
+  }
+
+  return executeFastPathDebtAction({
+    ...input,
+    fastPath: false,
+    action: {
+      action: aiDebt.action,
+      matchedDebt: matched,
+      hintText: aiDebt.debt_name,
+      amount,
+      date: aiDebt.date,
+      periodMonth: aiDebt.period_month,
+      note: aiDebt.note || `Ghi qua ${input.source === 'shortcut' ? 'Shortcuts' : 'AI Chat'}`,
+    },
+  });
+}
+
+function notifyDebtUpdate(input: {
+  db: Client;
+  ledgerId: number;
+  ledgerName: string;
+  userId: number;
+  getActorName: () => Promise<string>;
+  message: string;
+}) {
+  void (async () => {
+    await notifyOtherLedgerMembers(input.db, sendPushToUser, {
+      ledgerId: input.ledgerId,
+      actorUserId: input.userId,
+      actorName: await input.getActorName(),
+      title: `Sổ "${input.ledgerName}" vừa cập nhật công nợ`,
+      body: input.message,
+      url: '/planning?tab=debts',
+    });
+  })().catch(() => {});
+}
+
+function guessSimpleFallbackCategory(
+  description: string,
+  expenseCategories: Array<{ name: string }>,
+  allCategories: Array<{ name: string; kind: string }>,
+): string {
+  const lower = description.toLocaleLowerCase('vi');
+  if (/^(?:nhận|thu|lương|thưởng|hoàn tiền)\b/iu.test(lower)) {
+    return allCategories.find((c) => c.name === 'Thu nhập')?.name ?? 'Thu nhập';
+  }
+  if (/(?:ăn|cơm|phở|bún|trà sữa|cà phê|cafe|bánh|lẩu|nước)/iu.test(lower)) {
+    return expenseCategories.find((c) => c.name === 'Ăn uống')?.name ?? UNCLASSIFIED_EXPENSE;
+  }
+  if (/(?:xăng|grab|be|taxi|xe|gửi xe)/iu.test(lower)) {
+    return expenseCategories.find((c) => c.name === 'Xe & xăng')?.name ?? UNCLASSIFIED_EXPENSE;
+  }
+  return UNCLASSIFIED_EXPENSE;
 }
 
 async function evaluateBudgetAlerts(

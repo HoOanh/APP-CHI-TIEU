@@ -42,7 +42,10 @@ export function MonthPicker({ month, onChange, className }: MonthPickerProps) {
   const { year: selectedYear, month: selectedMonth } = parseMonthYear(month);
   const [open, setOpen] = React.useState(false);
   const [viewYear, setViewYear] = React.useState(selectedYear);
+  const [pickingYear, setPickingYear] = React.useState(false);
   const currentMonthStr = getCurrentMonth();
+  const decadeStart = Math.floor(viewYear / 10) * 10;
+  const yearCells = Array.from({ length: 12 }, (_, idx) => decadeStart - 1 + idx);
 
   const label = `Tháng ${selectedMonth}/${selectedYear}`;
 
@@ -50,7 +53,10 @@ export function MonthPicker({ month, onChange, className }: MonthPickerProps) {
     <PopoverPrimitive.Root
       open={open}
       onOpenChange={(nextOpen) => {
-        if (nextOpen) setViewYear(selectedYear);
+        if (nextOpen) {
+          setViewYear(selectedYear);
+          setPickingYear(false);
+        }
         setOpen(nextOpen);
       }}
     >
@@ -83,55 +89,88 @@ export function MonthPicker({ month, onChange, className }: MonthPickerProps) {
           <div className="mb-3 flex items-center justify-between">
             <button
               type="button"
-              aria-label="Năm trước"
-              onClick={() => setViewYear((y) => y - 1)}
+              aria-label={pickingYear ? 'Thập kỷ trước' : 'Năm trước'}
+              onClick={() => setViewYear((y) => y - (pickingYear ? 10 : 1))}
               className="inline-flex size-8 items-center justify-center rounded-lg text-slate-600 transition hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <ChevronLeft className="size-4" />
             </button>
-            <span className="text-sm font-semibold tabular-nums text-slate-900">
-              Năm {viewYear}
-            </span>
             <button
               type="button"
-              aria-label="Năm sau"
-              onClick={() => setViewYear((y) => y + 1)}
+              onClick={() => setPickingYear((v) => !v)}
+              className="rounded-lg px-2.5 py-1 text-sm font-semibold tabular-nums text-slate-900 transition hover:bg-emerald-50 hover:text-emerald-800"
+            >
+              {pickingYear ? `${decadeStart} – ${decadeStart + 9}` : `Năm ${viewYear}`}
+            </button>
+            <button
+              type="button"
+              aria-label={pickingYear ? 'Thập kỷ sau' : 'Năm sau'}
+              onClick={() => setViewYear((y) => y + (pickingYear ? 10 : 1))}
               className="inline-flex size-8 items-center justify-center rounded-lg text-slate-600 transition hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <ChevronRight className="size-4" />
             </button>
           </div>
 
-          <div className="grid grid-cols-3 gap-1.5">
-            {MONTHS.map((item) => {
-              const itemValue = formatMonthValue(viewYear, item.value);
-              const isSelected = viewYear === selectedYear && item.value === selectedMonth;
-              const isCurrent = itemValue === currentMonthStr;
+          {pickingYear ? (
+            <div className="grid grid-cols-3 gap-1.5">
+              {yearCells.map((yr) => {
+                const isSelected = yr === selectedYear;
+                const outOfDecade = yr < decadeStart || yr > decadeStart + 9;
+                return (
+                  <button
+                    key={yr}
+                    type="button"
+                    onClick={() => {
+                      setViewYear(yr);
+                      setPickingYear(false);
+                    }}
+                    className={cn(
+                      'flex h-9 items-center justify-center rounded-xl text-xs font-medium tabular-nums transition',
+                      isSelected
+                        ? 'bg-[#00bc7c] font-semibold text-white shadow-xs'
+                        : outOfDecade
+                          ? 'text-slate-400 hover:bg-slate-50'
+                          : 'text-slate-700 hover:bg-slate-100',
+                    )}
+                  >
+                    {yr}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="grid grid-cols-3 gap-1.5">
+              {MONTHS.map((item) => {
+                const itemValue = formatMonthValue(viewYear, item.value);
+                const isSelected = viewYear === selectedYear && item.value === selectedMonth;
+                const isCurrent = itemValue === currentMonthStr;
 
-              return (
-                <button
-                  key={item.value}
-                  type="button"
-                  aria-label={`${item.fullLabel} năm ${viewYear}`}
-                  aria-pressed={isSelected}
-                  onClick={() => {
-                    onChange(itemValue);
-                    setOpen(false);
-                  }}
-                  className={cn(
-                    'flex h-9 items-center justify-center rounded-xl text-xs font-medium tabular-nums transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                    isSelected
-                      ? 'bg-[#00bc7c] font-semibold text-white shadow-xs'
-                      : isCurrent
-                        ? 'border border-emerald-200 bg-emerald-50/70 font-semibold text-emerald-800 hover:bg-emerald-100/70'
-                        : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900',
-                  )}
-                >
-                  {item.shortLabel}
-                </button>
-              );
-            })}
-          </div>
+                return (
+                  <button
+                    key={item.value}
+                    type="button"
+                    aria-label={`${item.fullLabel} năm ${viewYear}`}
+                    aria-pressed={isSelected}
+                    onClick={() => {
+                      onChange(itemValue);
+                      setOpen(false);
+                    }}
+                    className={cn(
+                      'flex h-9 items-center justify-center rounded-xl text-xs font-medium tabular-nums transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                      isSelected
+                        ? 'bg-[#00bc7c] font-semibold text-white shadow-xs'
+                        : isCurrent
+                          ? 'border border-emerald-200 bg-emerald-50/70 font-semibold text-emerald-800 hover:bg-emerald-100/70'
+                          : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900',
+                    )}
+                  >
+                    {item.shortLabel}
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-2.5">
             <span className="text-[11px] text-slate-400">Đang chọn: {label}</span>

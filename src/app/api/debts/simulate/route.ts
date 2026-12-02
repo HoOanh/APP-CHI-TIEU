@@ -29,8 +29,13 @@ export async function POST(request: NextRequest) {
     const { ledgerId } = await ensureUserLedgerAndAccount(db, user.id);
 
     const res = await db.execute({
-      sql: `SELECT d.id, d.name, d.total_amount, d.interest_rate,
-                   d.total_amount - COALESCE((SELECT SUM(dp.amount) FROM debt_payments dp WHERE dp.debt_id = d.id), 0) AS remaining
+      sql: `SELECT d.id, d.name, d.debt_type, d.total_amount, d.interest_rate, d.interest_rate_period,
+                   d.installment_amount, d.installment_months,
+                   d.total_amount - COALESCE((
+                     SELECT SUM(CASE WHEN COALESCE(dp.payment_kind, 'principal') != 'interest' THEN dp.amount ELSE 0 END)
+                     FROM debt_payments dp
+                     WHERE dp.debt_id = d.id
+                   ), 0) AS remaining
             FROM debts d
             WHERE (d.ledger_id = ? OR (d.ledger_id IS NULL AND d.user_id = ?))
               AND d.direction = 'payable'
@@ -39,12 +44,33 @@ export async function POST(request: NextRequest) {
     });
 
     const debts = res.rows
-      .map((row) => ({
-        id: String(row.id),
-        name: String(row.name),
-        remaining: Math.max(0, Number(row.remaining) || 0),
-        interestRateAnnual: Number(row.interest_rate) || 0,
-      }))
+      .map((row) => {
+        const rawRate = Number(row.interest_rate) || 0;
+        const ratePeriod: 'monthly' | 'yearly' = row.interest_rate_period === 'monthly' ? 'monthly' : 'yearly';
+        const annualRate = ratePeriod === 'monthly' ? rawRate * 12 : rawRate;
+        const debtType: 'standard' | 'credit' | 'installment' =
+          row.debt_type === 'credit' || row.debt_type === 'installment' ? row.debt_type : 'standard';
+        const instAmt = Number(row.installment_amount) || 0;
+        const instMonths = Number(row.installment_months) || 0;
+        const totalAmt = Number(row.total_amount) || 0;
+        const minMonthlyPayment = debtType === 'installment'
+          ? instAmt > 0
+            ? instAmt
+            : instMonths > 0
+              ? Math.round(totalAmt / instMonths)
+              : 0
+          : 0;
+        return {
+          id: String(row.id),
+          name: String(row.name),
+          debtType,
+          remaining: Math.max(0, Number(row.remaining) || 0),
+          interestRateAnnual: annualRate,
+          interestRateRaw: rawRate,
+          interestRatePeriod: ratePeriod,
+          minMonthlyPayment,
+        };
+      })
       .filter((d) => d.remaining > 0);
 
     const startMonth = getCurrentMonth();

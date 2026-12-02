@@ -1,7 +1,7 @@
 import type { Client } from '@libsql/client';
 
 export const UNCLASSIFIED_EXPENSE = 'Chưa phân loại';
-export const SCHEMA_VERSION = '2026-11-v2.3-cat-overrides';
+export const SCHEMA_VERSION = '2026-12-v2.5-debt-upgrade';
 
 export async function initializeDatabase(db: Client) {
   await db.execute('PRAGMA foreign_keys = ON').catch(() => {});
@@ -178,18 +178,27 @@ export async function initializeDatabase(db: Client) {
       ledger_id INTEGER,
       account_id INTEGER,
       direction TEXT NOT NULL DEFAULT 'payable',
+      debt_type TEXT NOT NULL DEFAULT 'standard',
       name TEXT NOT NULL,
       creditor TEXT NOT NULL DEFAULT '',
       total_amount REAL NOT NULL,
       interest_rate REAL NOT NULL DEFAULT 0,
+      interest_rate_period TEXT NOT NULL DEFAULT 'yearly',
+      statement_day INTEGER NOT NULL DEFAULT 0,
+      payment_due_day INTEGER NOT NULL DEFAULT 0,
+      installment_months INTEGER NOT NULL DEFAULT 0,
+      installment_amount REAL NOT NULL DEFAULT 0,
+      remind_days_before INTEGER NOT NULL DEFAULT 3,
+      initial_expense_id INTEGER,
       start_date TEXT NOT NULL,
-      due_date TEXT NOT NULL,
+      due_date TEXT NOT NULL DEFAULT '',
       note TEXT DEFAULT '',
       status TEXT NOT NULL DEFAULT 'active',
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
       FOREIGN KEY (ledger_id) REFERENCES ledgers(id) ON DELETE CASCADE,
-      FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE SET NULL
+      FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE SET NULL,
+      FOREIGN KEY (initial_expense_id) REFERENCES expenses(id) ON DELETE SET NULL
     );
 
     CREATE TABLE IF NOT EXISTS debt_jars (
@@ -215,6 +224,9 @@ export async function initializeDatabase(db: Client) {
       debt_id INTEGER NOT NULL,
       amount REAL NOT NULL,
       payment_date TEXT NOT NULL,
+      payment_kind TEXT NOT NULL DEFAULT 'principal',
+      period_month TEXT NOT NULL DEFAULT '',
+      installment_index INTEGER NOT NULL DEFAULT 0,
       note TEXT DEFAULT '',
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
@@ -429,8 +441,16 @@ export async function initializeDatabase(db: Client) {
       ON debts(user_id, status);
     CREATE INDEX IF NOT EXISTS idx_debts_ledger_direction
       ON debts(ledger_id, direction, status);
+    CREATE INDEX IF NOT EXISTS idx_debts_ledger_status_type
+      ON debts(ledger_id, status, debt_type);
     CREATE INDEX IF NOT EXISTS idx_debt_payments_user_debt_date
       ON debt_payments(user_id, debt_id, payment_date);
+    CREATE INDEX IF NOT EXISTS idx_debt_payments_debt_kind_period
+      ON debt_payments(debt_id, payment_kind, period_month, payment_date);
+    CREATE INDEX IF NOT EXISTS idx_expenses_ledger_account_type
+      ON expenses(ledger_id, account_id, type);
+    CREATE INDEX IF NOT EXISTS idx_expenses_ledger_to_account_type
+      ON expenses(ledger_id, to_account_id, type);
     CREATE INDEX IF NOT EXISTS idx_ai_providers_user_enabled
       ON ai_providers(user_id, enabled);
     CREATE INDEX IF NOT EXISTS idx_ai_models_user_provider
@@ -550,12 +570,23 @@ async function addV2ColumnsIfMissing(db: Client) {
   await addColumnIfMissing(db, 'debts', 'ledger_id', 'INTEGER REFERENCES ledgers(id) ON DELETE CASCADE');
   await addColumnIfMissing(db, 'debts', 'account_id', 'INTEGER REFERENCES accounts(id) ON DELETE SET NULL');
   await addColumnIfMissing(db, 'debts', 'direction', "TEXT NOT NULL DEFAULT 'payable'");
+  await addColumnIfMissing(db, 'debts', 'debt_type', "TEXT NOT NULL DEFAULT 'standard'");
+  await addColumnIfMissing(db, 'debts', 'interest_rate_period', "TEXT NOT NULL DEFAULT 'yearly'");
+  await addColumnIfMissing(db, 'debts', 'statement_day', 'INTEGER NOT NULL DEFAULT 0');
+  await addColumnIfMissing(db, 'debts', 'payment_due_day', 'INTEGER NOT NULL DEFAULT 0');
+  await addColumnIfMissing(db, 'debts', 'installment_months', 'INTEGER NOT NULL DEFAULT 0');
+  await addColumnIfMissing(db, 'debts', 'installment_amount', 'REAL NOT NULL DEFAULT 0');
+  await addColumnIfMissing(db, 'debts', 'remind_days_before', 'INTEGER NOT NULL DEFAULT 3');
+  await addColumnIfMissing(db, 'debts', 'initial_expense_id', 'INTEGER REFERENCES expenses(id) ON DELETE SET NULL');
 
   await addColumnIfMissing(db, 'debt_jars', 'ledger_id', 'INTEGER REFERENCES ledgers(id) ON DELETE CASCADE');
 
   await addColumnIfMissing(db, 'debt_payments', 'ledger_id', 'INTEGER REFERENCES ledgers(id) ON DELETE CASCADE');
   await addColumnIfMissing(db, 'debt_payments', 'account_id', 'INTEGER REFERENCES accounts(id) ON DELETE SET NULL');
   await addColumnIfMissing(db, 'debt_payments', 'expense_id', 'INTEGER REFERENCES expenses(id) ON DELETE SET NULL');
+  await addColumnIfMissing(db, 'debt_payments', 'payment_kind', "TEXT NOT NULL DEFAULT 'principal'");
+  await addColumnIfMissing(db, 'debt_payments', 'period_month', "TEXT NOT NULL DEFAULT ''");
+  await addColumnIfMissing(db, 'debt_payments', 'installment_index', 'INTEGER NOT NULL DEFAULT 0');
 }
 
 async function migrateCategoriesV2(db: Client) {

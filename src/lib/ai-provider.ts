@@ -124,7 +124,7 @@ export async function getProviderSecret(userId: number, providerId: number) {
 const DEFAULT_GEMINI_FALLBACK_MODELS = [
   'gemini-3.5-flash-lite',
   'gemini-3.1-flash-lite',
-  'gemini-2.5-flash-lite',
+  'gemini-3.5-flash',
 ] as const;
 
 export async function getActiveAiModel(userId: number) {
@@ -157,14 +157,14 @@ export async function getActiveAiModel(userId: number) {
   }
 
   if (protocol === 'gemini' && configuredModels.length === 0) {
-    for (const fallbackModel of DEFAULT_GEMINI_FALLBACK_MODELS.slice(0, 2)) {
+    for (const fallbackModel of DEFAULT_GEMINI_FALLBACK_MODELS) {
       if (!configuredModels.includes(fallbackModel)) {
         configuredModels.push(fallbackModel);
       }
     }
   }
 
-  const cappedModels = configuredModels.slice(0, 2);
+  const cappedModels = configuredModels.slice(0, 3);
   if (!cappedModels.length) return null;
 
   return {
@@ -192,7 +192,7 @@ export async function callConfiguredAi(
 
   for (let index = 0; index < config.modelIds.length; index++) {
     const modelId = config.modelIds[index];
-    const timeoutMs = index === 0 ? 12_000 : 10_000;
+    const timeoutMs = images.length > 0 ? 22_000 : 15_000;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
     try {
@@ -200,6 +200,12 @@ export async function callConfiguredAi(
         const parts: Array<Record<string, unknown>> = [{ text: prompt }, ...images.map((image) => ({
           inlineData: { mimeType: image.mimeType, data: image.base64Data },
         }))];
+        const generationConfig: Record<string, unknown> = { temperature: 0.1 };
+        if (modelId.startsWith('gemini-3')) {
+          generationConfig.thinkingConfig = { thinkingLevel: 'MINIMAL' };
+        } else if (modelId.startsWith('gemini-2.5')) {
+          generationConfig.thinkingConfig = { thinkingBudget: 0 };
+        }
         const response = await fetch(
           `${config.baseUrl}/models/${encodeURIComponent(modelId)}:generateContent`,
           {
@@ -207,12 +213,7 @@ export async function callConfiguredAi(
             headers: { 'Content-Type': 'application/json', 'x-goog-api-key': config.apiKey },
             body: JSON.stringify({
               contents: [{ role: 'user', parts }],
-              generationConfig: {
-                temperature: 0.1,
-                thinkingConfig: modelId.startsWith('gemini-3')
-                  ? { thinkingLevel: 'MINIMAL' }
-                  : { thinkingBudget: 0 },
-              },
+              generationConfig,
             }),
             redirect: 'error',
             signal: controller.signal,

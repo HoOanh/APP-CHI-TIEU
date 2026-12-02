@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'arc-irobot-';
-const STATIC_CACHE = `${CACHE_PREFIX}static-v5`;
+const STATIC_CACHE = `${CACHE_PREFIX}static-v6`;
 const OFFLINE_URL = '/offline.html';
 const APP_ASSETS = [
   OFFLINE_URL,
@@ -51,6 +51,7 @@ self.addEventListener('fetch', (event) => {
 
   const requestUrl = new URL(request.url);
   if (requestUrl.origin !== self.location.origin) return;
+  if (requestUrl.pathname.startsWith('/api/')) return;
 
   const isLocalDev =
     self.location.hostname === 'localhost' || self.location.hostname === '127.0.0.1';
@@ -150,4 +151,21 @@ self.addEventListener('notificationclick', (event) => {
       return self.clients.openWindow(target);
     }),
   );
+});
+
+self.addEventListener('message', (event) => {
+  const data = event.data;
+  if (!data || typeof data !== 'object') return;
+
+  if (data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
+
+  if (data.type === 'CLEAR_CACHES') {
+    event.waitUntil(
+      caches.keys().then((cacheNames) =>
+        Promise.all(cacheNames.map((name) => caches.delete(name))),
+      ),
+    );
+  }
 });

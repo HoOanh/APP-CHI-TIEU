@@ -5,6 +5,7 @@ import { AppLoading } from "@/components/AppLoading";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Toaster } from "@/components/ui/toaster";
 import { AppShell } from "@/components/AppShell";
+import { AppVersionGuard } from "@/components/AppVersionGuard";
 import { getCurrentUser } from "@/lib/current-user";
 import { PwaServiceWorker } from "@/components/PwaServiceWorker";
 
@@ -56,6 +57,7 @@ async function SessionLayout({ children }: { children: React.ReactNode }) {
   return (
     <TooltipProvider>
       <AppShell user={user}>{children}</AppShell>
+      <AppVersionGuard />
       <Toaster />
     </TooltipProvider>
   );

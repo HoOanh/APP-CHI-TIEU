@@ -94,7 +94,7 @@ const BUILTIN_RULES: Array<{ pattern: RegExp; category: string; type: 'income' |
   { pattern: /^(?:nhận lương|lương|thưởng|thu freelance|nhận thưởng|tiền thưởng)(?![\p{L}\p{N}])/iu, category: 'Thu nhập', type: 'income' },
 ];
 
-const QUESTION_OR_SPECIAL_INTENT = /(?<![\p{L}\p{N}])(?:bao nhiêu|mấy|tổng|thống kê|ngân sách|còn nợ|trả nợ|thu nợ|cho vay|vay|chuyển\s+(?:sang|từ|qua|về)\s+ví|rút tiền)(?![\p{L}\p{N}])/iu;
+const QUESTION_OR_SPECIAL_INTENT = /(?<![\p{L}\p{N}])(?:bao nhiêu|mấy|tổng|thống kê|ngân sách|còn nợ|trả nợ|thu nợ|trả lãi|đóng lãi|trả góp|cho vay|cho mượn|mượn|vay|chuyển\s+(?:sang|từ|qua|về)\s+ví|rút tiền)(?![\p{L}\p{N}])/iu;
 
 export function parseFastPathTransaction(input: {
   message: string;

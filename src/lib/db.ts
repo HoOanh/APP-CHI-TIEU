@@ -9,11 +9,16 @@ const db = createClient({
 });
 
 let initialization: Promise<void> | undefined;
+let initializingVersion: string | undefined;
 let initializedVersion: string | undefined;
 
 export async function getDb() {
-  if (initializedVersion !== SCHEMA_VERSION) {
+  if (initializedVersion === SCHEMA_VERSION) {
+    return db;
+  }
+  if (initializingVersion !== SCHEMA_VERSION) {
     initialization = undefined;
+    initializingVersion = SCHEMA_VERSION;
   }
   initialization ??= (async () => {
     if (dbUrl.startsWith('file:')) {
@@ -24,6 +29,7 @@ export async function getDb() {
     initializedVersion = SCHEMA_VERSION;
   })().catch((error: unknown) => {
     initialization = undefined;
+    initializingVersion = undefined;
     initializedVersion = undefined;
     throw error;
   });

@@ -1,10 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/current-user';
 import { getDb } from '@/lib/db';
+import {
+  buildDebtReminders,
+  buildInstallmentPlan,
+  computeDebtCycleStatus,
+  type DebtDirection,
+  type DebtPaymentKind,
+  type DebtPaymentScheduleInput,
+  type DebtScheduleInput,
+  type DebtType,
+  type InterestRatePeriod,
+} from '@/lib/debt-schedule';
 import { assertLedgerAccess, LedgerAccessError } from '@/lib/ledger-access';
 import { ensureUserLedgerAndAccount } from '@/lib/ledger-context';
-import { normalizeTagName } from '@/lib/tags';
 import { UNCLASSIFIED_EXPENSE } from '@/lib/schema';
+import { normalizeTagName } from '@/lib/tags';
 import { getCurrentMonth, getVietnamToday } from '@/lib/utils';
 
 type Period = 'daily' | 'monthly' | 'quarterly' | 'yearly';
@@ -17,14 +28,21 @@ interface Range {
   comparisonLabel?: string;
 }
 
+interface DateSeriesRow {
+  date: string;
+  total: number;
+  income_total: number;
+  count: number;
+}
+
 function monthRange(month: string): Range {
   const [year, value] = month.split('-').map(Number);
-  const next = new Date(year, value, 1);
-  const previous = new Date(year, value - 2, 1);
+  const next = new Date(Date.UTC(year, value, 1));
+  const previous = new Date(Date.UTC(year, value - 2, 1));
   return {
     start: `${month}-01`,
-    end: `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}-01`,
-    comparisonStart: `${previous.getFullYear()}-${String(previous.getMonth() + 1).padStart(2, '0')}-01`,
+    end: `${next.getUTCFullYear()}-${String(next.getUTCMonth() + 1).padStart(2, '0')}-01`,
+    comparisonStart: `${previous.getUTCFullYear()}-${String(previous.getUTCMonth() + 1).padStart(2, '0')}-01`,
     comparisonEnd: `${month}-01`,
     comparisonLabel: 'so với tháng trước',
   };
@@ -46,13 +64,19 @@ function getRange(period: Period, month: string, year: string): Range {
   };
 }
 
-function fillMonthDays(rows: { date: string; total: number }[], month: string) {
-  const values = new Map(rows.map((row) => [row.date, Number(row.total) || 0]));
+function fillMonthDays(rows: DateSeriesRow[], month: string): DateSeriesRow[] {
+  const values = new Map(rows.map((row) => [row.date, row]));
   const [year, selectedMonth] = month.split('-').map(Number);
-  const days = new Date(year, selectedMonth, 0).getDate();
+  const days = new Date(Date.UTC(year, selectedMonth, 0)).getUTCDate();
   return Array.from({ length: days }, (_, index) => {
     const date = `${month}-${String(index + 1).padStart(2, '0')}`;
-    return { date, total: values.get(date) ?? 0 };
+    const match = values.get(date);
+    return {
+      date,
+      total: match?.total ?? 0,
+      income_total: match?.income_total ?? 0,
+      count: match?.count ?? 0,
+    };
   });
 }
 
@@ -67,9 +91,17 @@ export async function GET(request: NextRequest) {
     const activeTag = rawTag && rawTag !== 'all' ? normalizeTagName(rawTag) : '';
     const range = getRange(period, month, year);
     const db = await getDb();
-    const ctx = await ensureUserLedgerAndAccount(db, user.id);
-    const { ledgerId } = ctx;
-    await assertLedgerAccess(db, user.id, ledgerId, 'viewer');
+
+    let ledgerId = user.activeLedgerId;
+    let ledgerKind = user.activeLedgerKind ?? 'personal';
+    let ledgerName = user.activeLedgerName ?? 'Ví cá nhân';
+    if (!ledgerId) {
+      const ctx = await ensureUserLedgerAndAccount(db, user.id);
+      ledgerId = ctx.ledgerId;
+      ledgerKind = ctx.ledgerKind;
+      ledgerName = ctx.ledgerName;
+      await assertLedgerAccess(db, user.id, ledgerId, 'viewer');
+    }
 
     const tagSql = activeTag
       ? ` AND EXISTS (
@@ -82,15 +114,36 @@ export async function GET(request: NextRequest) {
     const baseArgs: Array<string | number> = [ledgerId, user.id, range.start, range.end, ...tagArgs];
     const scopeSql = '(e.ledger_id = ? OR (e.ledger_id IS NULL AND e.user_id = ?))';
 
-    const dateQuery = period === 'daily'
-      ? `SELECT e.expense_date AS date, SUM(e.amount) AS total FROM expenses e WHERE ${scopeSql} AND e.type = 'expense' AND e.expense_date >= ? AND e.expense_date < ?${tagSql} GROUP BY e.expense_date ORDER BY e.expense_date`
+    const dateExpr = period === 'daily'
+      ? 'e.expense_date'
       : period === 'monthly'
-        ? `SELECT strftime('%Y-%m', e.expense_date) AS date, SUM(e.amount) AS total FROM expenses e WHERE ${scopeSql} AND e.type = 'expense' AND e.expense_date >= ? AND e.expense_date < ?${tagSql} GROUP BY date ORDER BY date`
+        ? "strftime('%Y-%m', e.expense_date)"
         : period === 'quarterly'
-          ? `SELECT 'Q' || CAST((CAST(strftime('%m', e.expense_date) AS INTEGER) + 2) / 3 AS INTEGER) AS date, SUM(e.amount) AS total FROM expenses e WHERE ${scopeSql} AND e.type = 'expense' AND e.expense_date >= ? AND e.expense_date < ?${tagSql} GROUP BY date ORDER BY date`
-          : `SELECT strftime('%Y', e.expense_date) AS date, SUM(e.amount) AS total FROM expenses e WHERE ${scopeSql} AND e.type = 'expense' AND e.expense_date >= ? AND e.expense_date < ?${tagSql} GROUP BY date ORDER BY date`;
+          ? "'Q' || CAST((CAST(strftime('%m', e.expense_date) AS INTEGER) + 2) / 3 AS INTEGER)"
+          : "strftime('%Y', e.expense_date)";
 
-    const [totalResult, categoryResult, byDateResult, previousResult, balancesResult, tagBreakdownResult] = await Promise.all([
+    const dateQuery = `
+      SELECT ${dateExpr} AS date,
+             COALESCE(SUM(CASE WHEN e.type = 'expense' THEN e.amount ELSE 0 END), 0) AS total,
+             COALESCE(SUM(CASE WHEN e.type = 'income' THEN e.amount ELSE 0 END), 0) AS income_total,
+             COUNT(CASE WHEN e.type IN ('expense', 'income') THEN 1 END) AS count
+      FROM expenses e
+      WHERE ${scopeSql} AND e.type IN ('expense', 'income') AND e.expense_date >= ? AND e.expense_date < ?${tagSql}
+      GROUP BY date
+      ORDER BY date
+    `;
+
+    const [
+      totalResult,
+      categoryResult,
+      byDateResult,
+      previousResult,
+      balancesResult,
+      tagBreakdownResult,
+      debtsResult,
+      debtPaymentsResult,
+      recurringPendingResult,
+    ] = await Promise.all([
       db.execute({
         sql: `SELECT
                 COALESCE(SUM(CASE WHEN e.type = 'expense' THEN e.amount ELSE 0 END), 0) AS total,
@@ -147,6 +200,28 @@ export async function GET(request: NextRequest) {
               ORDER BY (income + expense) DESC, t.name ASC`,
         args: [range.start, range.end, ledgerId],
       }),
+      db.execute({
+        sql: `SELECT d.*
+              FROM debts d
+              WHERE (d.ledger_id = ? OR (d.ledger_id IS NULL AND d.user_id = ?))
+              ORDER BY CASE WHEN d.status = 'active' THEN 0 ELSE 1 END, d.created_at DESC`,
+        args: [ledgerId, user.id],
+      }),
+      db.execute({
+        sql: `SELECT dp.id, dp.debt_id, dp.amount, dp.payment_date, dp.payment_kind, dp.period_month, dp.installment_index
+              FROM debt_payments dp
+              JOIN debts d ON d.id = dp.debt_id
+              WHERE (d.ledger_id = ? OR (d.ledger_id IS NULL AND d.user_id = ?))`,
+        args: [ledgerId, user.id],
+      }),
+      db.execute({
+        sql: `SELECT o.id, o.due_date, r.title, r.amount, r.type, r.debt_id
+              FROM recurring_occurrences o
+              JOIN recurring_rules r ON r.id = o.rule_id
+              WHERE r.ledger_id = ? AND o.status = 'pending' AND r.enabled = 1
+              ORDER BY o.due_date ASC`,
+        args: [ledgerId],
+      }),
     ]);
 
     const total = Number(totalResult.rows[0]?.total) || 0;
@@ -163,10 +238,15 @@ export async function GET(request: NextRequest) {
       ? Math.round((liquidBalance / burnRateMonthly) * 10) / 10
       : null;
 
-    const rawDates = byDateResult.rows.map((row) => ({ date: String(row.date), total: Number(row.total) || 0 }));
+    const rawDates: DateSeriesRow[] = byDateResult.rows.map((row) => ({
+      date: String(row.date),
+      total: Number(row.total) || 0,
+      income_total: Number(row.income_total) || 0,
+      count: Number(row.count) || 0,
+    }));
     const byDate = period === 'daily' ? fillMonthDays(rawDates, month) : rawDates;
     const days = period === 'daily'
-      ? new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate()
+      ? new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).getUTCDate()
       : byDate.length || 1;
 
     const marginPercent = incomeTotal > 0
@@ -187,6 +267,7 @@ export async function GET(request: NextRequest) {
     });
 
     const today = getVietnamToday();
+    const targetMonth = period === 'daily' ? month : today.slice(0, 7);
     const isCurrentMonthPeriod = period === 'daily' && month === today.slice(0, 7);
     const elapsedDays = period === 'daily'
       ? (isCurrentMonthPeriod ? Math.max(1, Number(today.slice(8, 10)) || 1) : days)
@@ -214,6 +295,175 @@ export async function GET(request: NextRequest) {
       }
     }
 
+    // Build debt overview & payment reminders
+    const paymentsByDebt = new Map<string, DebtPaymentScheduleInput[]>();
+    let interestPaidInPeriod = 0;
+    for (const row of debtPaymentsResult.rows) {
+      const debtId = String(row.debt_id);
+      const pDate = String(row.payment_date || '');
+      const pKind = (row.payment_kind === 'interest' || row.payment_kind === 'installment'
+        ? row.payment_kind
+        : 'principal') as DebtPaymentKind;
+      const amt = Number(row.amount) || 0;
+      if (pKind === 'interest' && pDate >= range.start && pDate < range.end) {
+        interestPaidInPeriod += amt;
+      }
+      const list = paymentsByDebt.get(debtId) ?? [];
+      list.push({
+        id: Number(row.id),
+        debt_id: debtId,
+        amount: amt,
+        payment_date: pDate,
+        payment_kind: pKind,
+        period_month: String(row.period_month || ''),
+        installment_index: Number(row.installment_index) || 0,
+      });
+      paymentsByDebt.set(debtId, list);
+    }
+
+    const debtInputs: DebtScheduleInput[] = debtsResult.rows.map((row) => ({
+      id: Number(row.id),
+      name: String(row.name),
+      creditor: String(row.creditor || ''),
+      direction: (row.direction === 'receivable' ? 'receivable' : 'payable') as DebtDirection,
+      debt_type: (row.debt_type === 'credit' || row.debt_type === 'installment' ? row.debt_type : 'standard') as DebtType,
+      total_amount: Number(row.total_amount) || 0,
+      interest_rate: Number(row.interest_rate) || 0,
+      interest_rate_period: (row.interest_rate_period === 'monthly' ? 'monthly' : 'yearly') as InterestRatePeriod,
+      statement_day: Number(row.statement_day) || 0,
+      payment_due_day: Number(row.payment_due_day) || 0,
+      installment_months: Number(row.installment_months) || 0,
+      installment_amount: Number(row.installment_amount) || 0,
+      remind_days_before: Number(row.remind_days_before ?? 3),
+      start_date: String(row.start_date || ''),
+      due_date: String(row.due_date || ''),
+      status: row.status === 'completed' ? 'completed' : 'active',
+    }));
+
+    let payableTotal = 0;
+    let payablePaid = 0;
+    let payableActiveCount = 0;
+    let payableCompletedCount = 0;
+    let receivableTotal = 0;
+    let receivablePaid = 0;
+    let receivableActiveCount = 0;
+
+    const creditLoans: Array<{
+      id: string;
+      name: string;
+      creditor: string;
+      remaining: number;
+      statement_day: number;
+      payment_due_day: number;
+      monthly_interest_estimate: number;
+      interest_paid_for_month: number;
+      paid_for_month: boolean;
+      severity: string;
+    }> = [];
+
+    const installmentLoans: Array<{
+      id: string;
+      name: string;
+      creditor: string;
+      total_months: number;
+      paid_months: number;
+      monthly_amount: number;
+      next_due_date: string | null;
+      paid_for_month: boolean;
+      severity: string;
+    }> = [];
+
+    for (const d of debtInputs) {
+      const pList = paymentsByDebt.get(String(d.id)) ?? [];
+      const principalPaid = pList
+        .filter((p) => p.payment_kind !== 'interest')
+        .reduce((sum, p) => sum + p.amount, 0);
+      const remaining = Math.max(0, d.total_amount - principalPaid);
+
+      if (d.direction === 'receivable') {
+        receivableTotal += d.total_amount;
+        receivablePaid += principalPaid;
+        if (d.status === 'active') receivableActiveCount += 1;
+      } else {
+        payableTotal += d.total_amount;
+        payablePaid += principalPaid;
+        if (d.status === 'active') payableActiveCount += 1;
+        else payableCompletedCount += 1;
+      }
+
+      if (d.status === 'active' && d.debt_type === 'credit') {
+        const cycle = computeDebtCycleStatus(d, pList, targetMonth, today);
+        creditLoans.push({
+          id: String(d.id),
+          name: d.name,
+          creditor: d.creditor,
+          remaining,
+          statement_day: d.statement_day,
+          payment_due_day: d.payment_due_day,
+          monthly_interest_estimate: cycle.monthlyInterestEstimate,
+          interest_paid_for_month: cycle.interestPaidAmountForMonth,
+          paid_for_month: cycle.isInterestPaidForMonth,
+          severity: cycle.reminderSeverity,
+        });
+      } else if (d.status === 'active' && d.debt_type === 'installment') {
+        const plan = buildInstallmentPlan(d, pList, today);
+        const cycle = computeDebtCycleStatus(d, pList, targetMonth, today);
+        const paidMonths = plan.filter((i) => i.status === 'paid').length;
+        const monthlyAmt = d.installment_amount > 0
+          ? d.installment_amount
+          : d.installment_months > 0
+            ? Math.round(d.total_amount / d.installment_months)
+            : 0;
+        installmentLoans.push({
+          id: String(d.id),
+          name: d.name,
+          creditor: d.creditor,
+          total_months: d.installment_months || plan.length,
+          paid_months: paidMonths,
+          monthly_amount: monthlyAmt,
+          next_due_date: cycle.nextDueDate,
+          paid_for_month: cycle.isInstallmentPaidForMonth,
+          severity: cycle.reminderSeverity,
+        });
+      }
+    }
+
+    const debtReminders = buildDebtReminders(debtInputs, paymentsByDebt, today, 30);
+    const paymentReminders = [
+      ...debtReminders.map((r) => ({
+        id: `debt-${r.debtId}-${r.kind}-${r.periodMonth}`,
+        source: 'debt' as const,
+        debt_id: r.debtId,
+        title: r.debtName,
+        subtitle: r.creditor,
+        kind: r.kind,
+        due_date: r.dueDate,
+        days_until_due: r.daysUntilDue,
+        amount: r.expectedAmount,
+        severity: r.severity,
+        href: `/debts/${r.debtId}`,
+      })),
+      ...recurringPendingResult.rows.map((r) => {
+        const dueDate = String(r.due_date);
+        const diff = Math.round(
+          (Date.parse(`${dueDate}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000,
+        );
+        return {
+          id: `rec-${String(r.id)}`,
+          source: 'recurring' as const,
+          debt_id: r.debt_id ? String(r.debt_id) : null,
+          title: String(r.title),
+          subtitle: 'Nhắc hẹn định kỳ',
+          kind: String(r.type),
+          due_date: dueDate,
+          days_until_due: Number.isFinite(diff) ? diff : 0,
+          amount: Number(r.amount) || 0,
+          severity: diff < 0 ? 'overdue' : diff <= 3 ? 'due_soon' : 'upcoming',
+          href: '/?recurring=pending',
+        };
+      }),
+    ].sort((a, b) => a.days_until_due - b.days_until_due);
+
     return NextResponse.json(
       {
         total,
@@ -222,9 +472,9 @@ export async function GET(request: NextRequest) {
         saving_rate_percent: savingRatePercent,
         liquid_balance: liquidBalance,
         runway_months: runwayMonths,
-        ledgerKind: ctx.ledgerKind,
-        ledgerName: ctx.ledgerName,
-        tagsEnabled: Boolean(user.modules.tags_and_reimburse || ctx.ledgerKind === 'business'),
+        ledgerKind,
+        ledgerName,
+        tagsEnabled: Boolean(user.modules.tags_and_reimburse || ledgerKind === 'business'),
         activeTag: activeTag || null,
         pnl: {
           revenue: incomeTotal,
@@ -243,6 +493,23 @@ export async function GET(request: NextRequest) {
         by_date: byDate,
         previous_total: Number(previousResult?.rows[0]?.total) || 0,
         comparison_label: range.comparisonLabel || '',
+        today_expense: byDate.find((d) => d.date === today)?.total ?? 0,
+        debt_overview: {
+          target_month: targetMonth,
+          payable_total: payableTotal,
+          payable_paid: payablePaid,
+          payable_remaining: Math.max(0, payableTotal - payablePaid),
+          payable_active_count: payableActiveCount,
+          payable_completed_count: payableCompletedCount,
+          receivable_total: receivableTotal,
+          receivable_paid: receivablePaid,
+          receivable_remaining: Math.max(0, receivableTotal - receivablePaid),
+          receivable_active_count: receivableActiveCount,
+          interest_paid_in_period: interestPaidInPeriod,
+          credit_loans: creditLoans,
+          installment_loans: installmentLoans,
+        },
+        payment_reminders: paymentReminders,
       },
       { headers: { 'Cache-Control': 'private, no-store' } },
     );

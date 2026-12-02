@@ -9,6 +9,7 @@ export default async function proxy(request: NextRequest) {
     pathname.startsWith('/login')
     || pathname.startsWith('/reset-password')
     || pathname.startsWith('/api/auth')
+    || pathname === '/api/version'
     || pathname === '/api/cron/pwa-reminders';
 
   if (isPublicRoute) {
