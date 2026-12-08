@@ -20,10 +20,33 @@ export interface AppVersionPayload {
   changelog: ReleaseNoteEntry[];
 }
 
-export const APP_VERSION = process.env.NEXT_PUBLIC_APP_VERSION || '1.3.0';
+export const APP_VERSION = process.env.NEXT_PUBLIC_APP_VERSION || '1.3.1';
 export const APP_BUILD_ID = process.env.NEXT_PUBLIC_BUILD_ID || APP_VERSION;
 
 export const APP_CHANGELOG: ReleaseNoteEntry[] = [
+  {
+    version: '1.3.1',
+    date: '2026-12-09',
+    title: 'Vá lỗi Chat AI, Khởi tạo DB, Quản lý Model/Fallback & Nhận diện Đáo thẻ',
+    highlights: [
+      {
+        type: 'fix',
+        text: 'Khắc phục treo DB 21s khi tải sổ và thêm AI provider/API key; tách rõ lỗi validate và lỗi hệ thống.',
+      },
+      {
+        type: 'fix',
+        text: 'Sửa lỗi ghi note chat (khớp nhanh 0ms theo tên hũ ngân sách/danh mục, thêm fallback cho note nhiều dòng, mở rộng chuỗi model fallback và báo lỗi AI rõ ràng).',
+      },
+      {
+        type: 'fix',
+        text: 'Tự nhận diện "đáo / đáo hạn / trả lãi / thanh toán thẻ" trong chat, khớp chuẩn theo chủ thẻ (ví dụ Bảng việt Cảnh) và đồng bộ trạng thái đã đóng lãi tháng sang màn hình Công nợ.',
+      },
+      {
+        type: 'improvement',
+        text: 'Bổ sung cài đặt chọn model chính, sắp xếp chuỗi fallback (tối đa 5 model/provider), bật/tắt fallback hệ thống và nút Fetch cập nhật danh sách model mới từ nhà cung cấp.',
+      },
+    ],
+  },
   {
     version: '1.3.0',
     date: '2026-12-02',

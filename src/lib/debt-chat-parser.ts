@@ -41,6 +41,7 @@ export function normalizeViText(value: string): string {
     .replace(/đ/g, 'd')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -117,18 +118,24 @@ export function matchActiveDebt(
     const nCreditor = normalizeViText(debt.creditor);
     let score = 0;
 
-    if (nName === normalizedHint || nCreditor === normalizedHint) {
-      score = 100;
-    } else if (nName.includes(normalizedHint) || normalizedHint.includes(nName)) {
-      score = 80;
+    if (nCreditor && nCreditor === normalizedHint) {
+      score = 220;
+    } else if (nName === normalizedHint) {
+      score = 180;
     } else if (nCreditor && (nCreditor.includes(normalizedHint) || normalizedHint.includes(nCreditor))) {
-      score = 75;
+      score = 110 + nCreditor.split(' ').length * 20;
+    } else if (nName && (nName.includes(normalizedHint) || normalizedHint.includes(nName))) {
+      score = 70 + nName.split(' ').length * 10;
     } else {
       const hintTokens = normalizedHint.split(' ').filter((t) => t.length >= 2);
-      const targetTokens = new Set(`${nName} ${nCreditor}`.split(' ').filter((t) => t.length >= 2));
-      const overlap = hintTokens.filter((t) => targetTokens.has(t)).length;
-      if (overlap > 0) {
-        score = 30 + overlap * 15;
+      const creditorTokens = new Set(nCreditor.split(' ').filter((t) => t.length >= 2));
+      const nameTokens = new Set(nName.split(' ').filter((t) => t.length >= 2));
+      const creditorOverlap = hintTokens.filter((t) => creditorTokens.has(t)).length;
+      const nameOverlap = hintTokens.filter((t) => nameTokens.has(t)).length;
+      if (creditorOverlap > 0) {
+        score = 45 + creditorOverlap * 25;
+      } else if (nameOverlap > 0) {
+        score = 30 + nameOverlap * 15;
       }
     }
 
@@ -146,7 +153,7 @@ export function matchActiveDebt(
 }
 
 export function hasDebtKeyword(message: string): boolean {
-  return /(?<![\p{L}\p{N}])(?:mượn|vay|cho\s+vay|cho\s+mượn|trả\s+nợ|thu\s+nợ|góp\s+nợ|thanh\s+toán\s+nợ|đóng\s+tiền\s+nợ|trả\s+lãi|đóng\s+lãi|thanh\s+toán\s+lãi|trả\s+góp|tín\s+dụng|tính\s+dụng|sao\s+kê)(?![\p{L}\p{N}])/iu.test(
+  return /(?<![\p{L}\p{N}])(?:mượn|vay|cho\s+vay|cho\s+mượn|trả\s+nợ|thu\s+nợ|góp\s+nợ|thanh\s+toán\s+nợ|đóng\s+tiền\s+nợ|trả\s+lãi|đóng\s+lãi|thanh\s+toán\s+lãi|thanh\s+toán\s+thẻ|đáo\s+hạn|đáo\s+thẻ|đáo|trả\s+góp|tín\s+dụng|tính\s+dụng|sao\s+kê)(?![\p{L}\p{N}])/iu.test(
     message,
   );
 }
@@ -192,10 +199,11 @@ export function parseFastPathDebtMessage(
     .replace(/\s+/g, ' ')
     .trim();
 
-  // 1. Pay Interest: "trả lãi ...", "đóng lãi ...", "thanh toán lãi ..."
-  if (/(?<![\p{L}\p{N}])(?:đã\s+)?(?:trả|đóng|thanh toán)\s+(?:tiền\s+)?lãi(?![\p{L}\p{N}])/iu.test(cleanedForHint)) {
+  // 1. Pay Interest / Đáo hạn thẻ tín dụng: "trả lãi ...", "đóng lãi ...", "đáo ...", "đáo hạn ...", "thanh toán thẻ ..."
+  if (/(?<![\p{L}\p{N}])(?:(?:đã\s+)?(?:trả|đóng|thanh\s+toán)\s+(?:tiền\s+)?(?:lãi|thẻ)|đáo(?:\s+(?:hạn|thẻ))?)(?![\p{L}\p{N}])/iu.test(cleanedForHint)) {
     const hint = cleanedForHint
-      .replace(/(?:đã\s+)?(?:trả|đóng|thanh toán)\s+(?:tiền\s+)?lãi(?:\s+(?:thẻ|tín dụng|khoản|cho|của))?/giu, '')
+      .replace(/(?:đã\s+)?(?:trả|đóng|thanh\s+toán)\s+(?:tiền\s+)?(?:lãi|thẻ)(?:\s+(?:tín\s+dụng|tính\s+dụng|khoản|cho|của))?/giu, '')
+      .replace(/đáo(?:\s+(?:hạn|thẻ))?(?:\s+(?:thẻ|tín\s+dụng|tính\s+dụng|khoản|cho|của))?/giu, '')
       .trim();
     const matched = matchActiveDebt(hint, activeDebts, 'payable', 'credit');
     const inferredAmount = amount > 0

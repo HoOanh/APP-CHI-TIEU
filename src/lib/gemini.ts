@@ -2,22 +2,31 @@ import { findChatTransactionDate } from './chat-transaction-text';
 import { GoogleGenAI, ThinkingLevel, type Part } from '@google/genai';
 import { getDb } from './db';
 import { decryptSecret } from './secrets';
-import { callConfiguredAi, transcribeWithConfiguredWhisper, type AiInputImage } from './ai-provider';
+import { DEFAULT_AI_PREFERENCES, DEFAULT_GEMINI_MODELS } from './ai-defaults';
+import {
+  callConfiguredAi,
+  getUserAiPreferences,
+  transcribeWithConfiguredWhisper,
+  type AiInputImage,
+} from './ai-provider';
 import { checkRateLimit } from './rate-limit';
 import { getVietnamToday } from './utils';
 
-export const DEFAULT_GEMINI_MODELS = [
-  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash Lite' },
-  { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash Lite' },
-  { id: 'gemini-3.5-flash', label: 'Gemini 3.5 Flash' },
-] as const;
+export { DEFAULT_GEMINI_MODELS };
 
-// Default fallback chain when no custom model is configured:
-// Gemini 3.5 Flash Lite -> Gemini 3.1 Flash Lite -> Gemini 3.5 Flash
 const MODEL_PRIORITY = DEFAULT_GEMINI_MODELS.map((model) => model.id);
 
 const MODEL_TIMEOUT_MS = 15_000;
 const MEDIA_TIMEOUT_MS = 22_000;
+
+export class AiServiceError extends Error {
+  status: number;
+
+  constructor(message: string, status = 503) {
+    super(message);
+    this.status = status;
+  }
+}
 
 export class AiRateLimitError extends Error {
   status = 429;
@@ -55,7 +64,10 @@ async function getApiKeys(userId?: number): Promise<{ keys: string[]; usesServer
   }
 
   if (keys.length === 0) {
-    throw new Error('AI chưa được cấu hình. Vào Cài đặt để thêm provider, API key và model.');
+    throw new AiServiceError(
+      'AI chưa được cấu hình. Vào Cài đặt → Trợ lý AI để thêm provider, API key và model.',
+      503,
+    );
   }
 
   return { keys, usesServerKeyOnly: !hasUserKey };
@@ -86,6 +98,8 @@ async function callGeminiWithFallback(
   parts: ContentPart[],
   userId?: number,
 ): Promise<string> {
+  const prefs = userId ? await getUserAiPreferences(userId) : DEFAULT_AI_PREFERENCES;
+
   if (userId) {
     const prompt = parts.find((part): part is string => typeof part === 'string') || '';
     const images: AiInputImage[] = parts.flatMap((part) => {
@@ -100,7 +114,11 @@ async function callGeminiWithFallback(
       const configuredResponse = await callConfiguredAi(userId, prompt, images);
       if (configuredResponse !== null) return configuredResponse;
     } catch (error: unknown) {
-      console.warn('[Gemini] Configured provider failed, falling back to default Gemini chain:', error);
+      const detail = error instanceof Error ? error.message : String(error);
+      if (!prefs.fallbackToSystem) {
+        throw new AiServiceError(`Provider cá nhân gặp lỗi: ${detail}`, 503);
+      }
+      console.warn('[Gemini] Configured provider failed, falling back to system models:', detail);
     }
   }
 
@@ -109,27 +127,30 @@ async function callGeminiWithFallback(
     const rate = checkRateLimit(`server-ai:${userId}`, 30, 60 * 60 * 1000);
     if (!rate.allowed) {
       throw new AiRateLimitError(
-        'Bạn đã dùng hết 30 lượt AI dùng chung trong giờ này. Hãy thêm API key riêng trong Cài đặt → AI Provider hoặc dùng cú pháp ghi nhanh.',
+        'Bạn đã dùng hết 30 lượt AI dùng chung trong giờ này. Hãy thêm API key riêng trong Cài đặt → Trợ lý AI hoặc dùng cú pháp ghi nhanh.',
         rate.retryAfterSeconds,
       );
     }
   }
   const errors: string[] = [];
-  const modelsToTry = MODEL_PRIORITY;
+  const modelsToTry = prefs.systemModels.length ? prefs.systemModels : MODEL_PRIORITY;
   const hasMedia = parts.some((part) => typeof part === 'object' && 'inlineData' in part);
+  const invalidKeyIndices = new Set<number>();
 
-  keyLoop: for (let keyIdx = 0; keyIdx < apiKeys.length; keyIdx++) {
-    const apiKey = apiKeys[keyIdx];
-    const genAI = new GoogleGenAI({ apiKey });
+  for (let modelIdx = 0; modelIdx < modelsToTry.length; modelIdx++) {
+    const modelName = modelsToTry[modelIdx];
+    const timeoutMs = hasMedia ? MEDIA_TIMEOUT_MS : MODEL_TIMEOUT_MS;
+    const thinkingConfig = modelName.startsWith('gemini-3')
+      ? { thinkingLevel: ThinkingLevel.MINIMAL }
+      : modelName.startsWith('gemini-2.5')
+        ? { thinkingBudget: 0 }
+        : undefined;
 
-    for (let modelIdx = 0; modelIdx < modelsToTry.length; modelIdx++) {
-      const modelName = modelsToTry[modelIdx];
-      const timeoutMs = hasMedia ? MEDIA_TIMEOUT_MS : MODEL_TIMEOUT_MS;
-      const thinkingConfig = modelName.startsWith('gemini-3')
-        ? { thinkingLevel: ThinkingLevel.MINIMAL }
-        : modelName.startsWith('gemini-2.5')
-          ? { thinkingBudget: 0 }
-          : undefined;
+    for (let keyIdx = 0; keyIdx < apiKeys.length; keyIdx++) {
+      if (invalidKeyIndices.has(keyIdx)) continue;
+      const apiKey = apiKeys[keyIdx];
+      const genAI = new GoogleGenAI({ apiKey });
+
       try {
         const response = await genAI.models.generateContent({
           model: modelName,
@@ -149,16 +170,20 @@ async function callGeminiWithFallback(
         errors.push(errorSummary);
 
         if (isInvalidApiKeyError(status, message)) {
-          console.error(`[Gemini] Invalid/unauthorized key (${errorSummary}); trying next API key...`);
-          continue keyLoop;
+          invalidKeyIndices.add(keyIdx);
+          console.error(`[Gemini] Invalid/unauthorized key (${errorSummary}); skipping key...`);
+          continue;
         }
 
-        console.warn(`[Gemini] ${errorSummary}; falling back to next model...`);
+        console.warn(`[Gemini] ${errorSummary}; trying next fallback...`);
       }
     }
   }
 
-  throw new Error(`Tất cả models và API keys đều thất bại:\n${errors.join('\n')}`);
+  throw new AiServiceError(
+    `AI tạm thời không phản hồi. Hãy thử lại hoặc kiểm tra cấu hình model trong Cài đặt. (${errors.slice(0, 2).join('; ')})`,
+    503,
+  );
 }
 
 export async function generateTextWithConfiguredAi(userId: number, prompt: string) {

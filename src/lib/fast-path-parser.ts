@@ -41,7 +41,7 @@ export interface FastPathTransactionMatch {
   date: string;
   type: 'income' | 'expense';
   accountId: number | null;
-  matchSource: 'merchant_rule' | 'history' | 'builtin_keyword';
+  matchSource: 'merchant_rule' | 'history' | 'builtin_keyword' | 'category_keyword';
 }
 
 export interface FastPathTransferMatch {
@@ -89,12 +89,12 @@ const BUILTIN_RULES: Array<{ pattern: RegExp; category: string; type: 'income' |
   { pattern: /^(?:ăn sáng|ăn trưa|ăn tối|cà phê|uống cà phê|trà sữa|bún|phở|cơm|bánh mì|ăn vặt|tiền ăn|đồ ăn|bữa trưa|bữa tối|bữa sáng)(?![\p{L}\p{N}])/iu, category: 'Ăn uống', type: 'expense' },
   { pattern: /^(?:đổ xăng|xăng|gửi xe|rửa xe|thay nhớt|grab|be|xanh sm|taxi)(?![\p{L}\p{N}])/iu, category: 'Xe & xăng', type: 'expense' },
   { pattern: /^(?:nhà thuê|tiền nhà|tiền phòng|điện nước|internet|wifi)(?![\p{L}\p{N}])/iu, category: 'Nhà thuê', type: 'expense' },
-  { pattern: /^(?:tập gym|cầu lông|bóng đá|bơi|thể thao|chạy bộ)(?![\p{L}\p{N}])/iu, category: 'Thể thao', type: 'expense' },
+  { pattern: /^(?:tập gym|cầu lông|bóng đá|đá banh|bơi|thể thao|chạy bộ)(?![\p{L}\p{N}])/iu, category: 'Thể thao', type: 'expense' },
   { pattern: /^(?:nhậu|bia|lai rai)(?![\p{L}\p{N}])/iu, category: 'Nhậu', type: 'expense' },
   { pattern: /^(?:nhận lương|lương|thưởng|thu freelance|nhận thưởng|tiền thưởng)(?![\p{L}\p{N}])/iu, category: 'Thu nhập', type: 'income' },
 ];
 
-const QUESTION_OR_SPECIAL_INTENT = /(?<![\p{L}\p{N}])(?:bao nhiêu|mấy|tổng|thống kê|ngân sách|còn nợ|trả nợ|thu nợ|trả lãi|đóng lãi|trả góp|cho vay|cho mượn|mượn|vay|chuyển\s+(?:sang|từ|qua|về)\s+ví|rút tiền)(?![\p{L}\p{N}])/iu;
+const QUESTION_OR_SPECIAL_INTENT = /(?<![\p{L}\p{N}])(?:bao nhiêu|mấy|tổng|thống kê|ngân sách|còn nợ|trả nợ|thu nợ|trả lãi|đóng lãi|thanh toán lãi|thanh toán thẻ|đáo|đáo hạn|đáo thẻ|trả góp|tất toán|cho vay|cho mượn|mượn|vay|chuyển\s+(?:sang|từ|qua|về)\s+ví|rút tiền)(?![\p{L}\p{N}])/iu;
 
 export function parseFastPathTransaction(input: {
   message: string;
@@ -191,7 +191,56 @@ export function parseFastPathTransaction(input: {
     }
   }
 
+  // 4. Direct category / budget jar name match (e.g. "đi chơi với vợ 4/12: 452k" -> "Vợ")
+  const budgetSet = new Set(
+    input.budgetCategories.map((name) => name.normalize('NFC').toLocaleLowerCase('vi').trim()),
+  );
+  const categoryMatches = input.categories
+    .filter((cat) => {
+      const normalizedCat = cat.name.normalize('NFC').toLocaleLowerCase('vi').trim();
+      if (normalizedCat.length < 2 || normalizedCat === 'chưa phân loại' || normalizedCat === 'khác') {
+        return false;
+      }
+      const pattern = new RegExp(
+        `(?<![\\p{L}\\p{N}])${escapeRegExp(normalizedCat)}(?![\\p{L}\\p{N}])`,
+        'u',
+      );
+      return pattern.test(normalizedDesc);
+    })
+    .sort((a, b) => {
+      const aBudget = budgetSet.has(a.name.normalize('NFC').toLocaleLowerCase('vi').trim()) ? 1 : 0;
+      const bBudget = budgetSet.has(b.name.normalize('NFC').toLocaleLowerCase('vi').trim()) ? 1 : 0;
+      if (aBudget !== bBudget) return bBudget - aBudget;
+      return b.name.trim().length - a.name.trim().length;
+    });
+
+  if (categoryMatches.length > 0) {
+    const best = categoryMatches[0];
+    const bestIsBudget = budgetSet.has(best.name.normalize('NFC').toLocaleLowerCase('vi').trim());
+    const tiedAtTop = categoryMatches.filter((cat) => {
+      const isBudget = budgetSet.has(cat.name.normalize('NFC').toLocaleLowerCase('vi').trim());
+      return isBudget === bestIsBudget && cat.name.trim().length === best.name.trim().length;
+    });
+    if (tiedAtTop.length === 1) {
+      return {
+        amount: simple.amount,
+        description: simple.description,
+        categoryId: best.id,
+        categoryName: best.name,
+        categoryColor: best.color,
+        date: simple.date,
+        type: best.kind === 'income' || best.name === 'Thu nhập' ? 'income' : 'expense',
+        accountId: input.preferredAccountId ?? null,
+        matchSource: 'category_keyword',
+      };
+    }
+  }
+
   return null;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 export function parseFastPathTransfer(input: {

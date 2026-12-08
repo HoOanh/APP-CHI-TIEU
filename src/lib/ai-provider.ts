@@ -4,6 +4,11 @@ import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { decryptSecret } from '@/lib/secrets';
 import { getDb } from '@/lib/db';
+import {
+  DEFAULT_AI_PREFERENCES,
+  DEFAULT_GEMINI_MODELS,
+  type AiPreferences,
+} from '@/lib/ai-defaults';
 
 export type AiProtocol = 'gemini' | 'openai_compatible';
 
@@ -48,8 +53,17 @@ export function normalizeProviderUrl(value: string, protocol: AiProtocol) {
     throw new Error('Provider phải có địa chỉ HTTPS công khai.');
   }
   url.pathname = url.pathname.replace(/\/+$/, '');
-  if (protocol === 'gemini' && !url.pathname.endsWith('/v1beta')) {
-    url.pathname = `${url.pathname}/v1beta`;
+  if (protocol === 'gemini') {
+    url.pathname = url.pathname.replace(/\/models$/i, '');
+    if (
+      !url.pathname.endsWith('/v1beta') &&
+      !url.pathname.endsWith('/v1') &&
+      !url.pathname.endsWith('/v1alpha')
+    ) {
+      url.pathname = `${url.pathname}/v1beta`;
+    }
+  } else {
+    url.pathname = url.pathname.replace(/\/(?:chat\/completions|models)$/i, '');
   }
   return url.toString().replace(/\/$/, '');
 }
@@ -121,11 +135,122 @@ export async function getProviderSecret(userId: number, providerId: number) {
   return decryptSecret(encrypted);
 }
 
-const DEFAULT_GEMINI_FALLBACK_MODELS = [
-  'gemini-3.5-flash-lite',
-  'gemini-3.1-flash-lite',
-  'gemini-3.5-flash',
-] as const;
+const DEFAULT_GEMINI_FALLBACK_MODELS = DEFAULT_GEMINI_MODELS.map((model) => model.id);
+const AI_PREFERENCES_KEY = 'ai_preferences';
+
+export async function getUserAiPreferences(userId: number): Promise<AiPreferences> {
+  const db = await getDb();
+  const result = await db.execute({
+    sql: 'SELECT value FROM user_settings WHERE user_id = ? AND key = ? LIMIT 1',
+    args: [userId, AI_PREFERENCES_KEY],
+  });
+  const raw = result.rows[0]?.value;
+  if (typeof raw !== 'string' || !raw.trim()) {
+    return {
+      fallbackToSystem: DEFAULT_AI_PREFERENCES.fallbackToSystem,
+      systemModels: [...DEFAULT_AI_PREFERENCES.systemModels],
+    };
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!isRecord(parsed)) {
+      return {
+        fallbackToSystem: DEFAULT_AI_PREFERENCES.fallbackToSystem,
+        systemModels: [...DEFAULT_AI_PREFERENCES.systemModels],
+      };
+    }
+    const fallbackToSystem = typeof parsed.fallbackToSystem === 'boolean'
+      ? parsed.fallbackToSystem
+      : DEFAULT_AI_PREFERENCES.fallbackToSystem;
+    const rawModels = Array.isArray(parsed.systemModels)
+      ? parsed.systemModels
+          .filter((item): item is string => typeof item === 'string')
+          .map((item) => item.trim())
+          .filter((item, index, list) => item.length > 0 && list.indexOf(item) === index)
+          .slice(0, 10)
+      : [];
+    return {
+      fallbackToSystem,
+      systemModels: rawModels.length ? rawModels : [...DEFAULT_AI_PREFERENCES.systemModels],
+    };
+  } catch {
+    return {
+      fallbackToSystem: DEFAULT_AI_PREFERENCES.fallbackToSystem,
+      systemModels: [...DEFAULT_AI_PREFERENCES.systemModels],
+    };
+  }
+}
+
+export async function saveUserAiPreferences(
+  userId: number,
+  input: Partial<AiPreferences>,
+): Promise<AiPreferences> {
+  const current = await getUserAiPreferences(userId);
+  const nextModels = Array.isArray(input.systemModels)
+    ? input.systemModels
+        .map((item) => item.trim())
+        .filter((item, index, list) => item.length > 0 && list.indexOf(item) === index)
+        .slice(0, 10)
+    : current.systemModels;
+
+  const next: AiPreferences = {
+    fallbackToSystem: typeof input.fallbackToSystem === 'boolean'
+      ? input.fallbackToSystem
+      : current.fallbackToSystem,
+    systemModels: nextModels.length ? nextModels : [...DEFAULT_AI_PREFERENCES.systemModels],
+  };
+
+  const db = await getDb();
+  await db.execute({
+    sql: `INSERT INTO user_settings (user_id, key, value, updated_at)
+          VALUES (?, ?, ?, datetime('now'))
+          ON CONFLICT(user_id, key) DO UPDATE SET
+            value = excluded.value,
+            updated_at = datetime('now')`,
+    args: [userId, AI_PREFERENCES_KEY, JSON.stringify(next)],
+  });
+  return next;
+}
+
+export async function discoverSystemGeminiModels(userId: number) {
+  const db = await getDb();
+  const keys: string[] = [];
+
+  const settingsRes = await db.execute({
+    sql: `SELECT value FROM user_settings
+          WHERE user_id = ? AND key IN ('gemini_api_key', 'gemini_api_key_2')`,
+    args: [userId],
+  });
+  for (const row of settingsRes.rows) {
+    const val = decryptSecret(String(row.value));
+    if (val && val.length > 10) keys.push(val);
+  }
+  if (process.env.GEMINI_API_KEY && !keys.includes(process.env.GEMINI_API_KEY)) {
+    keys.push(process.env.GEMINI_API_KEY);
+  }
+  if (process.env.GEMINI_API_KEY_2 && !keys.includes(process.env.GEMINI_API_KEY_2)) {
+    keys.push(process.env.GEMINI_API_KEY_2);
+  }
+
+  if (!keys.length) {
+    throw new Error('Chưa có Gemini API key ở tài khoản hoặc máy chủ để tải model.');
+  }
+
+  let lastError: unknown;
+  for (const key of keys) {
+    try {
+      const models = await discoverProviderModels(
+        'gemini',
+        'https://generativelanguage.googleapis.com/v1beta',
+        key,
+      );
+      return models;
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('Không thể tải danh sách model từ Gemini.');
+}
 
 export async function getActiveAiModel(userId: number) {
   const db = await getDb();
@@ -164,7 +289,7 @@ export async function getActiveAiModel(userId: number) {
     }
   }
 
-  const cappedModels = configuredModels.slice(0, 3);
+  const cappedModels = configuredModels.slice(0, 5);
   if (!cappedModels.length) return null;
 
   return {
@@ -219,7 +344,10 @@ export async function callConfiguredAi(
             signal: controller.signal,
           },
         );
-        if (!response.ok) throw new Error(`Provider trả về lỗi HTTP ${response.status}.`);
+        if (!response.ok) {
+          const detail = await readErrorSnippet(response);
+          throw new Error(`Provider trả về lỗi HTTP ${response.status}${detail ? `: ${detail}` : ''}.`);
+        }
         const payload: unknown = await response.json();
         if (!isRecord(payload)) throw new Error('Provider trả dữ liệu không hợp lệ.');
         const candidates = Array.isArray(payload.candidates) ? payload.candidates : [];
@@ -253,7 +381,10 @@ export async function callConfiguredAi(
         redirect: 'error',
         signal: controller.signal,
       });
-      if (!response.ok) throw new Error(`Provider trả về lỗi HTTP ${response.status}.`);
+      if (!response.ok) {
+        const detail = await readErrorSnippet(response);
+        throw new Error(`Provider trả về lỗi HTTP ${response.status}${detail ? `: ${detail}` : ''}.`);
+      }
       const payload: unknown = await response.json();
       if (!isRecord(payload) || !Array.isArray(payload.choices)) {
         throw new Error('Provider trả dữ liệu không hợp lệ.');
@@ -392,4 +523,13 @@ export async function transcribeWithConfiguredWhisper(
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+async function readErrorSnippet(response: Response): Promise<string> {
+  try {
+    const text = (await response.text()).replace(/\s+/g, ' ').trim();
+    return text.slice(0, 140);
+  } catch {
+    return '';
+  }
 }

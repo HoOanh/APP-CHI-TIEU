@@ -3,6 +3,7 @@ import { getBudgetAlert } from './budget-alert';
 import {
   cleanTransactionDescription,
   findChatTransactionDate,
+  parseMultiLineChatTransactions,
   parseSimpleChatTransaction,
 } from './chat-transaction-text';
 import {
@@ -26,6 +27,7 @@ import {
 import { answerFinancialQuestion, isFinancialQuestion, type FinancialQaMetric } from './financial-qa';
 import {
   AiRateLimitError,
+  AiServiceError,
   analyzeTransactions,
   correctPendingTransactions,
   parseTransactionsText,
@@ -625,20 +627,20 @@ export async function processChatSubmission(input: ChatPipelineInput): Promise<C
       }
     }
 
+    const fastHistory = historyResult.rows.flatMap((row) => {
+      if (!row.category_id || !row.category_name) return [];
+      return [{
+        description: String(row.description),
+        categoryId: String(row.category_id),
+        categoryName: String(row.category_name),
+        categoryColor: String(row.category_color || '#64748b'),
+        type: (row.type === 'income' ? 'income' : 'expense') as 'income' | 'expense',
+        accountId: row.account_id !== null && row.account_id !== undefined ? Number(row.account_id) : null,
+      }];
+    });
+
     // 8. FAST-PATH 0ms check (skip LLM completely when 100% confident!)
     if (isNewText && requestId) {
-      const fastHistory = historyResult.rows.flatMap((row) => {
-        if (!row.category_id || !row.category_name) return [];
-        return [{
-          description: String(row.description),
-          categoryId: String(row.category_id),
-          categoryName: String(row.category_name),
-          categoryColor: String(row.category_color || '#64748b'),
-          type: (row.type === 'income' ? 'income' : 'expense') as 'income' | 'expense',
-          accountId: row.account_id !== null && row.account_id !== undefined ? Number(row.account_id) : null,
-        }];
-      });
-
       const fastMatch = parseFastPathTransaction({
         message: parsedMessage,
         today,
@@ -746,6 +748,34 @@ export async function processChatSubmission(input: ChatPipelineInput): Promise<C
         }]
       : [];
 
+    const multiLineFallback: ParsedTransaction[] = isNewText && !simpleFallback.length
+      ? parseMultiLineChatTransactions(parsedMessage, today).map((item) => {
+          const fast = item.description !== 'Chi tiêu'
+            ? parseFastPathTransaction({
+                message: `${item.description} ${item.amount}`,
+                today: item.date,
+                categories,
+                budgetCategories,
+                merchantRules,
+                historyRows: fastHistory,
+                preferredAccountId: input.accountId ?? null,
+              })
+            : null;
+          return {
+            amount: item.amount,
+            description: item.description,
+            category: fast?.categoryName
+              ?? (item.description !== 'Chi tiêu'
+                ? guessSimpleFallbackCategory(item.description, expenseCategories, categories)
+                : UNCLASSIFIED_EXPENSE),
+            merchant: '',
+            date: item.date,
+            type: fast?.type ?? 'expense',
+          };
+        })
+      : [];
+    const deterministicFallback = simpleFallback.length ? simpleFallback : multiLineFallback;
+
     const parsedTransactions = isCorrection
       ? await correctPendingTransactions(message, correctionContext, categoryPolicy, historyContext, userId)
       : images.length
@@ -757,12 +787,12 @@ export async function processChatSubmission(input: ChatPipelineInput): Promise<C
             userId,
           )
         : await parseTransactionsText(parsedMessage, categoryPolicy, historyContext, userId).catch((err: unknown) => {
-            if (err instanceof AiRateLimitError || !simpleFallback.length) throw err;
-            console.warn('[chat] AI text parsing failed, using deterministic simpleInput fallback');
-            return simpleFallback;
+            if (err instanceof AiRateLimitError || !deterministicFallback.length) throw err;
+            console.warn('[chat] AI text parsing failed, using deterministic fallback:', err instanceof Error ? err.message : err);
+            return deterministicFallback;
           });
 
-    const parsed = parsedTransactions.length ? parsedTransactions : simpleFallback;
+    const parsed = parsedTransactions.length ? parsedTransactions : deterministicFallback;
     if (!parsed.length) {
       return { status: 400, body: { error: 'Không thể xác định giao dịch. Vui lòng thử lại.' } };
     }
@@ -923,6 +953,12 @@ export async function processChatSubmission(input: ChatPipelineInput): Promise<C
         status: 429,
         body: { error: error.message },
         headers: { 'Retry-After': String(error.retryAfterSeconds) },
+      };
+    }
+    if (error instanceof AiServiceError) {
+      return {
+        status: error.status,
+        body: { error: error.message },
       };
     }
     throw error;

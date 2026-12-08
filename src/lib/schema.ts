@@ -6,13 +6,26 @@ export const SCHEMA_VERSION = '2026-12-v2.5-debt-upgrade';
 export async function initializeDatabase(db: Client) {
   await db.execute('PRAGMA foreign_keys = ON').catch(() => {});
 
+  let existingVersion = '';
   try {
     const versionResult = await db.execute({
       sql: "SELECT value FROM settings WHERE key = 'schema_version' LIMIT 1",
       args: [],
     });
-    if (versionResult.rows[0]?.value === SCHEMA_VERSION) {
+    existingVersion = String(versionResult.rows[0]?.value || '');
+    if (existingVersion === SCHEMA_VERSION) {
       return;
+    }
+    if (existingVersion > SCHEMA_VERSION) {
+      const coreTables = await db.execute({
+        sql: `SELECT name FROM sqlite_master
+              WHERE type = 'table'
+                AND name IN ('ai_providers', 'ai_models', 'ledgers', 'ledger_members', 'user_settings', 'expenses')`,
+        args: [],
+      });
+      if (coreTables.rows.length === 6) {
+        return;
+      }
     }
   } catch {
     // Table `settings` does not exist yet on a fresh DB — run full initialization.
@@ -519,16 +532,36 @@ export async function initializeDatabase(db: Client) {
 
   await backfillUsersToDefaultLedger(db);
 
+  const nextSchemaVersion = existingVersion > SCHEMA_VERSION ? existingVersion : SCHEMA_VERSION;
   await db.execute({
     sql: `INSERT INTO settings (key, value) VALUES ('schema_version', ?)
           ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-    args: [SCHEMA_VERSION],
+    args: [nextSchemaVersion],
   });
 }
 
-async function hasColumn(db: Client, table: string, column: string) {
+async function getTableColumns(db: Client, table: string): Promise<Set<string>> {
   const result = await db.execute(`PRAGMA table_info(${table})`);
-  return result.rows.some((row) => row.name === column);
+  return new Set(result.rows.map((row) => String(row.name)));
+}
+
+async function hasColumn(db: Client, table: string, column: string) {
+  const columns = await getTableColumns(db, table);
+  return columns.has(column);
+}
+
+async function addMissingColumnsForTable(
+  db: Client,
+  table: string,
+  specs: Array<[string, string]>,
+) {
+  const existing = await getTableColumns(db, table);
+  for (const [column, definition] of specs) {
+    if (!existing.has(column)) {
+      await db.execute(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+      existing.add(column);
+    }
+  }
 }
 
 async function addColumnIfMissing(
@@ -543,50 +576,60 @@ async function addColumnIfMissing(
 }
 
 async function addV2ColumnsIfMissing(db: Client) {
-  await addColumnIfMissing(db, 'users', 'onboarded_at', 'TEXT');
-  await addColumnIfMissing(db, 'users', 'email_verified_at', 'TEXT');
-
-  await addColumnIfMissing(db, 'categories', 'ledger_id', 'INTEGER REFERENCES ledgers(id) ON DELETE CASCADE');
-  await addColumnIfMissing(db, 'categories', 'kind', "TEXT NOT NULL DEFAULT 'expense'");
-  await addColumnIfMissing(db, 'categories', 'budget_group', "TEXT NOT NULL DEFAULT 'wants'");
-
-  await addColumnIfMissing(db, 'expenses', 'ledger_id', 'INTEGER REFERENCES ledgers(id) ON DELETE CASCADE');
-  await addColumnIfMissing(db, 'expenses', 'account_id', 'INTEGER REFERENCES accounts(id) ON DELETE SET NULL');
-  await addColumnIfMissing(db, 'expenses', 'to_account_id', 'INTEGER REFERENCES accounts(id) ON DELETE SET NULL');
-  await addColumnIfMissing(db, 'expenses', 'currency', "TEXT NOT NULL DEFAULT 'VND'");
-  await addColumnIfMissing(db, 'expenses', 'created_by_user_id', 'INTEGER');
-  await addColumnIfMissing(db, 'expenses', 'reimburse_status', "TEXT NOT NULL DEFAULT 'none'");
-  await addColumnIfMissing(db, 'expenses', 'source', "TEXT NOT NULL DEFAULT 'web'");
-  await addColumnIfMissing(db, 'expenses', 'client_request_id', 'TEXT');
-
-  await addColumnIfMissing(db, 'budget_jars', 'ledger_id', 'INTEGER REFERENCES ledgers(id) ON DELETE CASCADE');
-  await addColumnIfMissing(db, 'budget_jars', 'budget_basis', "TEXT NOT NULL DEFAULT 'monthly'");
-  await addColumnIfMissing(db, 'budget_jars', 'daily_amount', 'REAL NOT NULL DEFAULT 0');
-  await addColumnIfMissing(db, 'budget_jars', 'budget_days', 'INTEGER NOT NULL DEFAULT 0');
-  await addColumnIfMissing(db, 'budget_jars', 'rollover_enabled', 'INTEGER NOT NULL DEFAULT 0');
-  await addColumnIfMissing(db, 'budget_jars', 'rollover_mode', "TEXT NOT NULL DEFAULT 'positive_only'");
-  await addColumnIfMissing(db, 'budget_jars', 'rollover_amount', 'REAL NOT NULL DEFAULT 0');
-
-  await addColumnIfMissing(db, 'debts', 'ledger_id', 'INTEGER REFERENCES ledgers(id) ON DELETE CASCADE');
-  await addColumnIfMissing(db, 'debts', 'account_id', 'INTEGER REFERENCES accounts(id) ON DELETE SET NULL');
-  await addColumnIfMissing(db, 'debts', 'direction', "TEXT NOT NULL DEFAULT 'payable'");
-  await addColumnIfMissing(db, 'debts', 'debt_type', "TEXT NOT NULL DEFAULT 'standard'");
-  await addColumnIfMissing(db, 'debts', 'interest_rate_period', "TEXT NOT NULL DEFAULT 'yearly'");
-  await addColumnIfMissing(db, 'debts', 'statement_day', 'INTEGER NOT NULL DEFAULT 0');
-  await addColumnIfMissing(db, 'debts', 'payment_due_day', 'INTEGER NOT NULL DEFAULT 0');
-  await addColumnIfMissing(db, 'debts', 'installment_months', 'INTEGER NOT NULL DEFAULT 0');
-  await addColumnIfMissing(db, 'debts', 'installment_amount', 'REAL NOT NULL DEFAULT 0');
-  await addColumnIfMissing(db, 'debts', 'remind_days_before', 'INTEGER NOT NULL DEFAULT 3');
-  await addColumnIfMissing(db, 'debts', 'initial_expense_id', 'INTEGER REFERENCES expenses(id) ON DELETE SET NULL');
-
-  await addColumnIfMissing(db, 'debt_jars', 'ledger_id', 'INTEGER REFERENCES ledgers(id) ON DELETE CASCADE');
-
-  await addColumnIfMissing(db, 'debt_payments', 'ledger_id', 'INTEGER REFERENCES ledgers(id) ON DELETE CASCADE');
-  await addColumnIfMissing(db, 'debt_payments', 'account_id', 'INTEGER REFERENCES accounts(id) ON DELETE SET NULL');
-  await addColumnIfMissing(db, 'debt_payments', 'expense_id', 'INTEGER REFERENCES expenses(id) ON DELETE SET NULL');
-  await addColumnIfMissing(db, 'debt_payments', 'payment_kind', "TEXT NOT NULL DEFAULT 'principal'");
-  await addColumnIfMissing(db, 'debt_payments', 'period_month', "TEXT NOT NULL DEFAULT ''");
-  await addColumnIfMissing(db, 'debt_payments', 'installment_index', 'INTEGER NOT NULL DEFAULT 0');
+  await Promise.all([
+    addMissingColumnsForTable(db, 'users', [
+      ['onboarded_at', 'TEXT'],
+      ['email_verified_at', 'TEXT'],
+    ]),
+    addMissingColumnsForTable(db, 'categories', [
+      ['ledger_id', 'INTEGER REFERENCES ledgers(id) ON DELETE CASCADE'],
+      ['kind', "TEXT NOT NULL DEFAULT 'expense'"],
+      ['budget_group', "TEXT NOT NULL DEFAULT 'wants'"],
+    ]),
+    addMissingColumnsForTable(db, 'expenses', [
+      ['ledger_id', 'INTEGER REFERENCES ledgers(id) ON DELETE CASCADE'],
+      ['account_id', 'INTEGER REFERENCES accounts(id) ON DELETE SET NULL'],
+      ['to_account_id', 'INTEGER REFERENCES accounts(id) ON DELETE SET NULL'],
+      ['currency', "TEXT NOT NULL DEFAULT 'VND'"],
+      ['created_by_user_id', 'INTEGER'],
+      ['reimburse_status', "TEXT NOT NULL DEFAULT 'none'"],
+      ['source', "TEXT NOT NULL DEFAULT 'web'"],
+      ['client_request_id', 'TEXT'],
+    ]),
+    addMissingColumnsForTable(db, 'budget_jars', [
+      ['ledger_id', 'INTEGER REFERENCES ledgers(id) ON DELETE CASCADE'],
+      ['budget_basis', "TEXT NOT NULL DEFAULT 'monthly'"],
+      ['daily_amount', 'REAL NOT NULL DEFAULT 0'],
+      ['budget_days', 'INTEGER NOT NULL DEFAULT 0'],
+      ['rollover_enabled', 'INTEGER NOT NULL DEFAULT 0'],
+      ['rollover_mode', "TEXT NOT NULL DEFAULT 'positive_only'"],
+      ['rollover_amount', 'REAL NOT NULL DEFAULT 0'],
+    ]),
+    addMissingColumnsForTable(db, 'debts', [
+      ['ledger_id', 'INTEGER REFERENCES ledgers(id) ON DELETE CASCADE'],
+      ['account_id', 'INTEGER REFERENCES accounts(id) ON DELETE SET NULL'],
+      ['direction', "TEXT NOT NULL DEFAULT 'payable'"],
+      ['debt_type', "TEXT NOT NULL DEFAULT 'standard'"],
+      ['interest_rate_period', "TEXT NOT NULL DEFAULT 'yearly'"],
+      ['statement_day', 'INTEGER NOT NULL DEFAULT 0'],
+      ['payment_due_day', 'INTEGER NOT NULL DEFAULT 0'],
+      ['installment_months', 'INTEGER NOT NULL DEFAULT 0'],
+      ['installment_amount', 'REAL NOT NULL DEFAULT 0'],
+      ['remind_days_before', 'INTEGER NOT NULL DEFAULT 3'],
+      ['initial_expense_id', 'INTEGER REFERENCES expenses(id) ON DELETE SET NULL'],
+    ]),
+    addMissingColumnsForTable(db, 'debt_jars', [
+      ['ledger_id', 'INTEGER REFERENCES ledgers(id) ON DELETE CASCADE'],
+    ]),
+    addMissingColumnsForTable(db, 'debt_payments', [
+      ['ledger_id', 'INTEGER REFERENCES ledgers(id) ON DELETE CASCADE'],
+      ['account_id', 'INTEGER REFERENCES accounts(id) ON DELETE SET NULL'],
+      ['expense_id', 'INTEGER REFERENCES expenses(id) ON DELETE SET NULL'],
+      ['payment_kind', "TEXT NOT NULL DEFAULT 'principal'"],
+      ['period_month', "TEXT NOT NULL DEFAULT ''"],
+      ['installment_index', 'INTEGER NOT NULL DEFAULT 0'],
+    ]),
+  ]);
 }
 
 async function migrateCategoriesV2(db: Client) {

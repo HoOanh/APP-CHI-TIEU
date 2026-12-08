@@ -99,3 +99,48 @@ export function parseSimpleChatTransaction(value: string, today: string) {
   if (!description || !Number.isSafeInteger(money.amount) || money.amount <= 0) return null;
   return { amount: money.amount, description, date: dates[0]?.date ?? today };
 }
+
+export function parseMultiLineChatTransactions(value: string, today: string) {
+  if (/[?]/u.test(value) || /(?:^|[^\p{L}])(?:bao nhiêu|hết mấy|tổng chi|tổng thu|chưa|đừng|không|dự định|sẽ|trả nợ|thu nợ|sửa|xóa)(?!\p{L})/iu.test(value)) {
+    return [];
+  }
+
+  const lines = value
+    .split(/\r?\n+/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (!lines.length) return [];
+
+  const results: Array<{ amount: number; description: string; date: string }> = [];
+  let activeDate = today;
+
+  for (const line of lines) {
+    const dates = extractDates(line, today);
+    if (dates.some(({ date }) => !date) || dates.length > 1) return [];
+    const lineDate = dates[0]?.date ?? activeDate;
+    if (dates[0]?.date) activeDate = dates[0].date;
+
+    const withoutDates = withoutMentions(line, dates);
+    const matches = extractMoney(withoutDates);
+    if (!matches.length) {
+      if (dates.length === 1) continue;
+      return [];
+    }
+
+    const stripped = withoutMentions(withoutDates, matches)
+      .replace(/[,;]+/g, ' ')
+      .replace(/\s+/g, ' ');
+    const baseDescription = tidyDescription(stripped);
+
+    for (const money of matches) {
+      if (!Number.isSafeInteger(money.amount) || money.amount <= 0) return [];
+      results.push({
+        amount: money.amount,
+        description: baseDescription || 'Chi tiêu',
+        date: lineDate,
+      });
+    }
+  }
+
+  return results;
+}

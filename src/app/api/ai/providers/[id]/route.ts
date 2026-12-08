@@ -34,6 +34,29 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
       });
       await db.execute({ sql: 'UPDATE ai_providers SET enabled = 0 WHERE user_id = ? AND id <> ?', args: [user.id, id] });
     }
+    if (Array.isArray(body.model_order)) {
+      const orderedIds = body.model_order
+        .filter((item): item is string => typeof item === 'string')
+        .map((item) => item.trim())
+        .filter((item, index, list) => item.length > 0 && list.indexOf(item) === index);
+      if (orderedIds.length) {
+        const currentModels = await db.execute({
+          sql: 'SELECT id, model_id, enabled FROM ai_models WHERE user_id = ? AND provider_id = ? ORDER BY position ASC, id ASC',
+          args: [user.id, id],
+        });
+        const remainingIds = currentModels.rows
+          .map((row) => String(row.model_id))
+          .filter((modelId) => !orderedIds.includes(modelId));
+        const fullOrder = [...orderedIds, ...remainingIds];
+        await db.batch(
+          fullOrder.map((modelId, index) => ({
+            sql: 'UPDATE ai_models SET position = ? WHERE user_id = ? AND provider_id = ? AND model_id = ?',
+            args: [index, user.id, id, modelId],
+          })),
+          'write',
+        );
+      }
+    }
     if (typeof body.enabled === 'boolean') {
       if (body.enabled) {
         await db.execute({ sql: 'UPDATE ai_providers SET enabled = 0 WHERE user_id = ? AND id <> ?', args: [user.id, id] });
