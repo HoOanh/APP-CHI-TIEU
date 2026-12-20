@@ -9,6 +9,7 @@ interface MonthPickerProps {
   month: string;
   onChange: (month: string) => void;
   className?: string;
+  allowAll?: boolean;
 }
 
 const MONTHS = [
@@ -38,7 +39,7 @@ function formatMonthValue(year: number, month: number) {
   return `${year}-${String(month).padStart(2, '0')}`;
 }
 
-export function MonthPicker({ month, onChange, className }: MonthPickerProps) {
+export function MonthPicker({ month, onChange, className, allowAll = false }: MonthPickerProps) {
   const { year: selectedYear, month: selectedMonth } = parseMonthYear(month);
   const [open, setOpen] = React.useState(false);
   const [viewYear, setViewYear] = React.useState(selectedYear);
@@ -47,7 +48,7 @@ export function MonthPicker({ month, onChange, className }: MonthPickerProps) {
   const decadeStart = Math.floor(viewYear / 10) * 10;
   const yearCells = Array.from({ length: 12 }, (_, idx) => decadeStart - 1 + idx);
 
-  const label = `Tháng ${selectedMonth}/${selectedYear}`;
+  const label = month === 'all' ? 'Mọi tháng' : `Tháng ${selectedMonth}/${selectedYear}`;
 
   return (
     <PopoverPrimitive.Root
@@ -143,7 +144,7 @@ export function MonthPicker({ month, onChange, className }: MonthPickerProps) {
             <div className="grid grid-cols-3 gap-1.5">
               {MONTHS.map((item) => {
                 const itemValue = formatMonthValue(viewYear, item.value);
-                const isSelected = viewYear === selectedYear && item.value === selectedMonth;
+                const isSelected = month !== 'all' && viewYear === selectedYear && item.value === selectedMonth;
                 const isCurrent = itemValue === currentMonthStr;
 
                 return (
@@ -173,7 +174,12 @@ export function MonthPicker({ month, onChange, className }: MonthPickerProps) {
           )}
 
           <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-2.5">
-            <span className="text-[11px] text-slate-400">Đang chọn: {label}</span>
+            {allowAll ? (
+              <button type="button" onClick={() => { onChange('all'); setOpen(false); }}
+                className="rounded-lg px-2.5 py-1 text-xs font-semibold text-emerald-800 hover:bg-emerald-50">
+                Mọi tháng
+              </button>
+            ) : <span className="text-[11px] text-slate-400">Đang chọn: {label}</span>}
             <button
               type="button"
               onClick={() => {

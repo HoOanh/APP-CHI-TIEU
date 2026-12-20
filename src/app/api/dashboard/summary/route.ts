@@ -19,7 +19,7 @@ export async function GET(request: NextRequest) {
     const db = await getDb();
     const result = await db.execute({
       sql: `SELECT
-              COALESCE(SUM(CASE WHEN type = 'income' THEN amount ELSE -amount END), 0) AS wallet_balance,
+              COALESCE(SUM(CASE WHEN type = 'income' THEN amount WHEN type = 'expense' THEN -amount ELSE 0 END), 0) AS wallet_balance,
               COALESCE(SUM(CASE WHEN expense_date >= ? AND expense_date < ? AND type = 'income' THEN amount ELSE 0 END), 0) AS income,
               COALESCE(SUM(CASE WHEN expense_date >= ? AND expense_date < ? AND type = 'expense' THEN amount ELSE 0 END), 0) AS expense,
               COUNT(CASE WHEN expense_date >= ? AND expense_date < ? THEN 1 END) AS transaction_count

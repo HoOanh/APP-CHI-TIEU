@@ -21,6 +21,7 @@ import { cn, formatCurrency, formatMoneyInput, parseMoneyInput } from '@/lib/uti
 
 export interface AccountItem {
   id: number;
+  ledger_id: number;
   name: string;
   type: 'cash' | 'bank' | 'ewallet' | 'credit_card' | 'savings';
   initial_balance: number;

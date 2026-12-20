@@ -21,18 +21,15 @@ export async function GET(request: NextRequest) {
 
   const includeArchived = request.nextUrl.searchParams.get('includeArchived') === '1';
   const db = await getDb();
-  let ledgerId = user.activeLedgerId;
-  if (!ledgerId) {
-    const ctx = await ensureUserLedgerAndAccount(db, user.id);
-    ledgerId = ctx.ledgerId;
-    try {
-      await assertLedgerAccess(db, user.id, ledgerId, 'viewer');
-    } catch (error) {
-      if (error instanceof LedgerAccessError) {
-        return NextResponse.json({ error: error.message }, { status: error.status });
-      }
-      throw error;
+  const ledgerId = user.activeLedgerId || (await ensureUserLedgerAndAccount(db, user.id)).ledgerId;
+  let role;
+  try {
+    ({ role } = await assertLedgerAccess(db, user.id, ledgerId, 'viewer'));
+  } catch (error) {
+    if (error instanceof LedgerAccessError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
     }
+    throw error;
   }
 
   const result = await db.execute({
@@ -74,7 +71,7 @@ export async function GET(request: NextRequest) {
     created_at: String(row.created_at),
   }));
 
-  return NextResponse.json(items, { headers: { 'Cache-Control': 'private, no-store' } });
+  return NextResponse.json(items, { headers: { 'Cache-Control': 'private, no-store', 'X-Ledger-Role': role } });
 }
 
 export async function POST(request: NextRequest) {

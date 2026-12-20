@@ -91,3 +91,38 @@ test('hasDebtKeyword and parseFastPathDebtMessage handle đáo/đáo hạn/trả
   const directMatch = matchActiveDebt('bảng việt cảnh', SAMPLE_DEBTS, 'payable', 'credit');
   assert.equal(directMatch?.id, 12);
 });
+
+test('matches the debt and counterparty together, and leaves ambiguous payments unresolved', () => {
+  const today = '2026-12-20';
+  const standard = { ...SAMPLE_DEBTS[0], creditor: 'A Đạt', debtType: 'standard' } as const;
+  const debts = [
+    ...SAMPLE_DEBTS,
+    { ...standard, id: 20, name: 'Nợ cũ' },
+    { ...standard, id: 21, name: 'Tiền ĐT Kiệt' },
+  ];
+  const cases = [
+    ['trả nợ a Đạt nợ cũ 2tr', 'pay_principal', 20, 2_000_000],
+    ['thanh toán tính dụng Cake 500k', 'pay_interest', 11, 500_000],
+    ['trả góp TP bank tháng này', 'pay_installment', 13, 2_513_000],
+    ['đáo Bảng việt (Cảnh) 360k', 'pay_interest', 12, 360_000],
+  ] as const;
+
+  for (const [message, action, debtId, amount] of cases) {
+    const payment = parseFastPathDebtMessage(message, today, debts);
+    assert.ok(payment && 'matchedDebt' in payment, message);
+    assert.equal(payment.action, action, message);
+    assert.equal(payment.matchedDebt?.id, debtId, message);
+    assert.equal(payment.amount, amount, message);
+  }
+
+  for (const message of ['trả nợ A Đạt 2tr', 'thanh toán tín dụng 500k', 'trả nợ A Đạt nợ khác 2tr']) {
+    const payment = parseFastPathDebtMessage(message, today, debts);
+    assert.ok(payment && 'matchedDebt' in payment, message);
+    assert.equal(payment.matchedDebt, null, message);
+  }
+
+  const installment = parseFastPathDebtMessage('trả góp TP bank tháng 11/2026', today, debts);
+  assert.ok(installment && 'periodMonth' in installment);
+  assert.equal(installment.periodMonth, '2026-11');
+  assert.equal(installment.date, today);
+});

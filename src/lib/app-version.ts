@@ -20,10 +20,33 @@ export interface AppVersionPayload {
   changelog: ReleaseNoteEntry[];
 }
 
-export const APP_VERSION = process.env.NEXT_PUBLIC_APP_VERSION || '1.3.1';
+export const APP_VERSION = process.env.NEXT_PUBLIC_APP_VERSION || '1.4.0';
 export const APP_BUILD_ID = process.env.NEXT_PUBLIC_BUILD_ID || APP_VERSION;
 
 export const APP_CHANGELOG: ReleaseNoteEntry[] = [
+  {
+    version: '1.4.0',
+    date: '2026-12-20',
+    title: 'Hũ tiết kiệm và đồng bộ thanh toán công nợ',
+    highlights: [
+      {
+        type: 'feature',
+        text: 'Tạo hũ tiết kiệm, bỏ thêm, rút về ví và xem lịch sử chuyển tiền. Chuyển tiền vào hoặc ra khỏi hũ giữ nguyên tổng thu chi.',
+      },
+      {
+        type: 'feature',
+        text: 'Ghi nhanh nhận tên hũ từ câu nhắn, ví dụ “bỏ hũ Đám tiệc 500k” hoặc “rút từ hũ Đám tiệc 200k”.',
+      },
+      {
+        type: 'fix',
+        text: 'Ghi nhanh cập nhật đúng khoản trả nợ, lãi tín dụng hoặc kỳ trả góp. Giao dịch đã liên kết hiển thị tên khoản và người hoặc ngân hàng để mở đúng công nợ.',
+      },
+      {
+        type: 'improvement',
+        text: 'Giảm hiệu ứng trên thanh ghim khi cuộn và dùng chung form sửa cho danh sách giao dịch.',
+      },
+    ],
+  },
   {
     version: '1.3.1',
     date: '2026-12-09',

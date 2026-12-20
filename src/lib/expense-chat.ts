@@ -13,13 +13,15 @@ export interface ChatTransaction {
 
 function selectChatTransactions(userId: number, requestId: string) {
   return {
-    sql: `SELECT e.id, e.amount, e.description, e.note, e.category_id, e.account_id, e.expense_date, e.type,
-                 e.reimburse_status, c.name AS category_name, a.name AS account_name
+    sql: `SELECT e.id, e.amount, e.description, e.note, e.category_id, e.account_id, e.to_account_id,
+                 e.expense_date, e.type, e.reimburse_status, c.name AS category_name,
+                 a.name AS account_name, dest.name AS to_account_name
           FROM expense_chat_requests r
           LEFT JOIN expenses e ON e.user_id = r.user_id
             AND e.client_request_id >= ? AND e.client_request_id < ?
           LEFT JOIN categories c ON c.id = e.category_id
           LEFT JOIN accounts a ON a.id = e.account_id
+          LEFT JOIN accounts dest ON dest.id = e.to_account_id
           WHERE r.user_id = ? AND r.request_id = ?
           ORDER BY e.id`,
     args: [`chat:${requestId}:`, `chat:${requestId};`, userId, requestId],

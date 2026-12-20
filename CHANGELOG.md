@@ -1,5 +1,18 @@
 # Changelog
 
+## v1.4.0 (2026-12-20)
+
+### Tính năng
+
+- Thêm mục **Tiết kiệm** trên sidebar desktop và trong **Kế hoạch** trên mobile. Tạo hũ, bỏ thêm, rút về ví và xem lịch sử. Các lần chuyển tiền giữ nguyên tổng thu chi.
+- Ghi nhanh hỗ trợ câu như `bỏ hũ Đám tiệc 500k` và `rút từ hũ Đám tiệc 200k`. Tên hũ được lấy từ câu nhắn, còn ví nguồn hoặc ví nhận được lấy từ ô chọn ví.
+
+### Sửa lỗi và cải tiến
+
+- Thanh toán từ Ghi nhanh cập nhật cả công nợ và giao dịch ví. Khi có nhiều khoản khớp, chat yêu cầu ghi rõ tên khoản. Trả góp theo tháng có thể dùng số tiền đã cấu hình.
+- Giao dịch công nợ hiển thị tên khoản và tên người hoặc ngân hàng, kèm liên kết mở chi tiết. Các giao dịch cũ đã liên kết cũng hiển thị thông tin này.
+- Giảm công việc xử lý khi cuộn bằng cách bỏ hiệu ứng mờ trên các thanh ghim và dùng chung một form sửa cho danh sách giao dịch.
+
 ## v1.3.1 (2026-12-09)
 
 ### Sửa lỗi (Fixes)

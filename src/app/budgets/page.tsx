@@ -362,7 +362,7 @@ export default function BudgetsPage() {
 
   return (
     <div className="pb-nav mx-auto flex min-h-screen w-full max-w-7xl flex-col bg-background text-foreground">
-      <div className="p-4 flex items-center justify-between border-b border-border sticky top-0 bg-background/80 backdrop-blur-md z-10 md:static md:border-0 md:px-8 md:pb-0 md:pt-7">
+      <div className="p-4 flex items-center justify-between border-b border-border sticky top-0 bg-background z-10 md:static md:border-0 md:px-8 md:pb-0 md:pt-7">
         <h1 className="text-xl font-bold md:text-2xl">Ngân sách</h1>
         <MonthPicker month={month} onChange={setMonth} />
       </div>

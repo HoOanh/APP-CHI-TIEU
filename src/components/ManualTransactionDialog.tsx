@@ -51,6 +51,7 @@ interface ManualTransactionDialogProps {
   onSaved?: (transaction?: TransactionSaveResult) => void;
   compact?: boolean;
   iconOnMobile?: boolean;
+  onDismiss?: () => void;
   transaction?: {
     id: string;
     amount: number;
@@ -96,8 +97,8 @@ function FieldError({ message }: { message?: string }) {
   return message ? <p role="alert" className="mt-1 text-xs font-medium text-red-700">{message}</p> : null;
 }
 
-export function ManualTransactionDialog({ onSaved, compact = false, iconOnMobile = false, transaction }: ManualTransactionDialogProps) {
-  const [open, setOpen] = useState(false);
+export function ManualTransactionDialog({ onSaved, compact = false, iconOnMobile = false, transaction, onDismiss }: ManualTransactionDialogProps) {
+  const [open, setOpen] = useState(Boolean(onDismiss));
   const [categories, setCategories] = useState<CategoryOption[]>([]);
   const [accounts, setAccounts] = useState<AccountOption[]>([]);
   const { showToast } = useToast();
@@ -316,7 +317,7 @@ export function ManualTransactionDialog({ onSaved, compact = false, iconOnMobile
 
   return (
     <>
-      <Button
+      {onDismiss ? null : <Button
         type="button"
         variant={transaction ? 'ghost' : compact ? 'outline' : 'default'}
         size={transaction ? 'icon-sm' : 'default'}
@@ -331,8 +332,15 @@ export function ManualTransactionDialog({ onSaved, compact = false, iconOnMobile
         onClick={() => setOpen(true)}
       >
         <PenLine className="size-4" />{transaction ? null : <span className={iconOnMobile ? "hidden sm:inline" : undefined}>Nhập thủ công</span>}
-      </Button>
-      <Dialog open={open} onOpenChange={(nextOpen) => { setOpen(nextOpen); if (!nextOpen) resetForm(); }}>
+      </Button>}
+      <Dialog open={open} onOpenChange={(nextOpen) => {
+        if (!nextOpen && onDismiss) {
+          onDismiss();
+          return;
+        }
+        setOpen(nextOpen);
+        if (!nextOpen) resetForm();
+      }}>
         <DialogContent className="grid max-h-[calc(100dvh-1rem)] w-[min(560px,calc(100vw-1rem))] grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden rounded-2xl p-0 sm:max-h-[calc(100dvh-2rem)] sm:max-w-[min(560px,calc(100vw-2rem))]">
           <DialogHeader className="border-b border-slate-200 px-5 py-4 pr-14">
             <DialogTitle>{transaction ? 'Sửa giao dịch' : 'Thêm giao dịch thủ công'}</DialogTitle>

@@ -93,6 +93,7 @@ interface Message {
 interface ChatAccountOption {
   id: number;
   name: string;
+  type: string;
   is_default: boolean;
 }
 
@@ -208,9 +209,10 @@ export function TransactionChat({
     fetch('/api/accounts')
       .then(async (response) => response.ok ? await response.json() as ChatAccountOption[] : [])
       .then((items) => {
-        setAccounts(items);
-        const def = items.find((acc) => acc.is_default) ?? items[0];
-        if (def) setSelectedAccountId(String(def.id));
+        const wallets = items.filter((account) => account.type !== 'savings');
+        setAccounts(wallets);
+        const defaultWallet = wallets.find((account) => account.is_default) ?? wallets[0];
+        setSelectedAccountId(defaultWallet ? String(defaultWallet.id) : '');
       })
       .catch(() => setAccounts([]));
     return () => {
@@ -251,7 +253,10 @@ export function TransactionChat({
 
   const refreshData = () => {
     notifyTransactionsChanged();
-    void mutate((key) => typeof key === 'string' && key.startsWith('/api/dashboard?'), undefined);
+    void mutate((key) => typeof key === 'string' && (
+      key === 'savings-accounts' || key === '/api/accounts'
+      || key.startsWith('/api/dashboard?') || key.startsWith('/api/debts?') || key.startsWith('/api/debts/')
+    ));
   };
 
   const submit = async (submission: ChatSubmission) => {
@@ -329,9 +334,9 @@ export function TransactionChat({
         id: crypto.randomUUID(),
         role: 'assistant',
         fastPath: Boolean(data.fast_path),
-        content: transactions.length
+        content: data.message || (transactions.length
           ? `Đã lưu ${transactions.length} giao dịch.`
-          : 'Tin nhắn này đã được xử lý.',
+          : 'Tin nhắn này đã được xử lý.'),
         transactions,
         budgetAlerts: data.budgetAlerts,
       }]);
@@ -488,7 +493,7 @@ export function TransactionChat({
               <h1 className="truncate text-[15px] font-semibold tracking-[-0.02em] text-slate-800">
                 Ghi &amp; Hỏi đáp AI
               </h1>
-              <p className="mt-0.5 hidden text-xs text-slate-500 sm:block">Ghi thu chi, mượn/cho vay, trả nợ/trả góp/lãi hoặc hỏi số liệu trực tiếp</p>
+              <p className="mt-0.5 hidden text-xs text-slate-500 sm:block">Ghi thu chi, trả nợ, bỏ hoặc rút tiền hũ và hỏi số liệu</p>
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
@@ -651,7 +656,7 @@ function EmptyState({ compact, suggestions, onPrompt, onImage }: { compact: bool
         Ghi giao dịch, Công nợ &amp; Hỏi đáp
       </h2>
       <p className="mx-auto mt-2 max-w-[320px] text-sm leading-6 text-slate-500">
-        Nhắn tự nhiên như “mượn vợ 2tr”, “cho bạn mượn 500k”, “ăn trưa 50k” — hệ thống tự tách công nợ và cộng/trừ ví chính xác.
+        Nhắn như “ăn trưa 50k”, “mượn vợ 2tr” hoặc “rút từ hũ Đám tiệc 200k”.
       </p>
       </>}
       <div className={cn("flex flex-wrap gap-2", compact ? "mt-3" : "mt-5 justify-center")}>

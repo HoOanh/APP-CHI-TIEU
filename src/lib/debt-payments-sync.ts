@@ -81,7 +81,11 @@ export interface RecordDebtPaymentInput {
   accountId?: number | null;
   syncToExpense?: boolean;
   source?: 'web' | 'chat' | 'voice' | 'shortcut';
+  chatRequestId?: string | null;
+  inferredAmount?: boolean;
 }
+
+export class DebtPaymentConflict extends Error {}
 
 export interface RecordDebtPaymentResult {
   paymentId: number;
@@ -356,7 +360,8 @@ export async function createDebtWithOptionalSync(
 export async function recordDebtPaymentWithSync(
   input: RecordDebtPaymentInput,
 ): Promise<RecordDebtPaymentResult | null> {
-  const { db, userId, debtId, amount } = input;
+  const { db, userId, debtId } = input;
+  let amount = input.amount;
   const ctx = await resolveLedgerAndAccount(db, userId, input.ledgerId, input.defaultAccountId);
 
   const ownedDebtRes = await db.execute({
@@ -411,30 +416,73 @@ export async function recordDebtPaymentWithSync(
   }
 
   const debtName = String(debtRow.name);
+  const creditor = String(debtRow.creditor || '').trim();
+  const debtLabel = creditor && creditor.toLocaleLowerCase('vi') !== debtName.trim().toLocaleLowerCase('vi')
+    ? `${debtName} (${creditor})`
+    : debtName;
   const totalInstallments = Number(debtRow.installment_months) || 0;
   let expDescription = '';
   if (paymentKind === 'interest') {
     const [, m] = periodMonth.split('-');
-    expDescription = `Trả lãi T${Number(m)}/${periodMonth.slice(0, 4)}: ${debtName}`;
+    expDescription = `Trả lãi T${Number(m)}/${periodMonth.slice(0, 4)}: ${debtLabel}`;
   } else if (paymentKind === 'installment') {
     const idxPart = installmentIndex > 0
       ? (totalInstallments > 0 ? ` kỳ ${installmentIndex}/${totalInstallments}` : ` kỳ ${installmentIndex}`)
       : '';
-    expDescription = `Trả góp${idxPart}: ${debtName}`;
+    expDescription = `Trả góp${idxPart}: ${debtLabel}`;
   } else {
-    expDescription = `${direction === 'payable' ? 'Trả nợ' : 'Thu nợ'}: ${debtName}`;
+    expDescription = `${direction === 'payable' ? 'Trả nợ' : 'Thu nợ'}: ${debtLabel}`;
   }
   expDescription = expDescription.slice(0, 160);
 
   const tx = await db.transaction('write');
   try {
+    if (input.chatRequestId) {
+      const claimed = await tx.execute({
+        sql: `INSERT INTO expense_chat_requests (user_id, request_id) VALUES (?, ?)
+              ON CONFLICT(user_id, request_id) DO NOTHING`,
+        args: [userId, input.chatRequestId],
+      });
+      if (claimed.rowsAffected === 0) {
+        await tx.rollback();
+        return null;
+      }
+    }
+
+    if (input.source === 'chat' || input.source === 'voice' || input.source === 'shortcut') {
+      const current = await tx.execute({
+        sql: `SELECT d.status, d.total_amount,
+                     COALESCE(SUM(CASE WHEN COALESCE(dp.payment_kind, 'principal') != 'interest' THEN dp.amount END), 0) AS paid,
+                     COALESCE(SUM(CASE WHEN dp.payment_kind = ?
+                       AND COALESCE(NULLIF(dp.period_month, ''), substr(dp.payment_date, 1, 7)) = ?
+                       THEN dp.amount END), 0) AS period_paid
+              FROM debts d LEFT JOIN debt_payments dp ON dp.debt_id = d.id
+              WHERE d.id = ? GROUP BY d.id`,
+        args: [paymentKind, periodMonth, debtId],
+      });
+      const balance = current.rows[0];
+      if (!balance || balance.status !== 'active') {
+        throw new DebtPaymentConflict(`Khoản "${debtLabel}" đã tất toán hoặc không còn khả dụng.`);
+      }
+      const remaining = Number(balance.total_amount) - Number(balance.paid);
+      if (input.inferredAmount) {
+        amount = Math.min(amount - Number(balance.period_paid), paymentKind === 'interest' ? amount : remaining);
+        if (amount <= 0) {
+          throw new DebtPaymentConflict(`Kỳ ${periodMonth} của "${debtLabel}" đã được ghi nhận đủ.`);
+        }
+      }
+      if (paymentKind !== 'interest' && amount > remaining) {
+        throw new DebtPaymentConflict(`Số tiền thanh toán vượt số gốc còn lại của "${debtLabel}".`);
+      }
+    }
+
     let expenseId: number | null = null;
     let syncedExpense: SyncedExpenseSummary | null = null;
-    if (syncToExpense && syncCategory.id !== null) {
+    if (syncToExpense) {
       const expRes = await tx.execute({
         sql: `INSERT INTO expenses
-                (user_id, ledger_id, account_id, created_by_user_id, source, amount, description, note, category_id, expense_date, type)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                (user_id, ledger_id, account_id, created_by_user_id, source, amount, description, note, category_id, expense_date, type, client_request_id)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         args: [
           userId,
           ledgerId,
@@ -447,6 +495,7 @@ export async function recordDebtPaymentWithSync(
           syncCategory.id,
           paymentDate,
           txType,
+          input.chatRequestId ? `chat:${input.chatRequestId}:0` : null,
         ],
       });
       expenseId = Number(expRes.lastInsertRowid);

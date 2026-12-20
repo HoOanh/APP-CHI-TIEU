@@ -196,7 +196,7 @@ export default function StatsPage() {
 
   return (
     <div className="mx-auto min-h-screen w-full max-w-7xl bg-[#f7f9fb] pb-nav">
-      <header className="sticky top-0 z-20 border-b border-slate-200/90 bg-[#f7f9fb]/95 px-4 pb-3.5 pt-4 backdrop-blur-xl md:px-8 md:pb-5 md:pt-6">
+      <header className="sticky top-0 z-20 border-b border-slate-200/90 bg-[#f7f9fb] px-4 pb-3.5 pt-4 md:px-8 md:pb-5 md:pt-6">
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
             <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#00a970]">

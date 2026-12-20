@@ -10,6 +10,7 @@ import {
   ChevronDown,
   Home,
   LogOut,
+  PiggyBank,
   Receipt,
   Settings,
   WalletCards,
@@ -53,6 +54,7 @@ const desktopNavigation = [
   { href: '/expenses', icon: Receipt, label: 'Giao dịch' },
   { href: '/budgets', icon: WalletCards, label: 'Ngân sách' },
   { href: '/debts', icon: Landmark, label: 'Công nợ' },
+  { href: '/savings', icon: PiggyBank, label: 'Tiết kiệm' },
   { href: '/stats', icon: ChartNoAxesCombined, label: 'Thống kê' },
   { href: '/settings', icon: Settings, label: 'Cài đặt' },
 ];
@@ -161,7 +163,7 @@ export function AppShell({ children, user }: AppShellProps) {
           </div>
         )}
 
-        <nav aria-label="Điều hướng chính" className="mt-5 flex-1 space-y-1 px-2 lg:px-3">
+        <nav aria-label="Điều hướng chính" className="mt-5 min-h-0 flex-1 space-y-1 overflow-y-auto px-2 lg:px-3">
           {desktopNavigation.map(({ href, label, icon: Icon }) => {
             const active = pathname === href || (href !== '/' && pathname.startsWith(href + '/'))
               || (href === '/budgets' && pathname === '/planning');

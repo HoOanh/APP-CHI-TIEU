@@ -1,13 +1,15 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
+import { AppLoading } from '@/components/AppLoading';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { MonthPicker } from '@/components/MonthPicker';
 import { CategoryIcon } from '@/components/CategoryIcon';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { ArrowRightLeft, Download, Hash, LoaderCircle, Plus, ReceiptText, Search, Trash2, Wallet } from 'lucide-react';
+import { ArrowRightLeft, Download, Hash, LoaderCircle, PenLine, Plus, ReceiptText, Search, Trash2, Wallet } from 'lucide-react';
 import { cn, formatCurrency, formatShortDate, getCurrentMonth } from '@/lib/utils';
 import { useToast } from '@/hooks/useToast';
 import { ManualTransactionDialog } from '@/components/ManualTransactionDialog';
@@ -33,6 +35,9 @@ interface Expense {
   tags: TagItem[];
   type: 'income' | 'expense' | 'transfer';
   in_budget_jar?: boolean;
+  debt_id: number | null;
+  debt_name: string | null;
+  debt_creditor: string | null;
 }
 
 interface LedgerBadgeInfo {
@@ -72,6 +77,9 @@ function mapExpenseRow(item: Record<string, unknown>): Expense {
     created_by_name: item.created_by_name ? String(item.created_by_name) : null,
     reimburse_status,
     tags,
+    debt_id: item.debt_id ? Number(item.debt_id) : null,
+    debt_name: item.debt_name ? String(item.debt_name) : null,
+    debt_creditor: item.debt_creditor ? String(item.debt_creditor) : null,
     in_budget_jar: item.in_budget_jar === undefined ? undefined : Number(item.in_budget_jar) === 1,
     category: {
       id: String(item.category_id || ''),
@@ -83,12 +91,20 @@ function mapExpenseRow(item: Record<string, unknown>): Expense {
 }
 
 export default function ExpensesPage() {
-  const [month, setMonth] = useState(getCurrentMonth());
+  return (
+    <Suspense fallback={<AppLoading />}>
+      <ExpensesWorkspace />
+    </Suspense>
+  );
+}
+
+function ExpensesWorkspace() {
+  const searchParams = useSearchParams();
+  const [month, setMonth] = useState(() => searchParams.get('month') === 'all' ? 'all' : getCurrentMonth());
   const [activeCategoryId, setActiveCategoryId] = useState('all');
   const [activeType, setActiveType] = useState<'all' | 'expense' | 'income' | 'transfer'>('all');
   const [activeAccountId, setActiveAccountId] = useState<string>(() => {
-    if (typeof window === 'undefined') return 'all';
-    const param = new URLSearchParams(window.location.search).get('account_id');
+    const param = searchParams.get('account_id');
     return param && /^\d+$/.test(param) ? param : 'all';
   });
   const [search, setSearch] = useState('');
@@ -107,10 +123,7 @@ export default function ExpensesPage() {
   const [availableTags, setAvailableTags] = useState<TagItem[]>([]);
   const [activeTag, setActiveTag] = useState('all');
   const [activeReimburse, setActiveReimburse] = useState<'all' | 'pending' | 'settled'>('all');
-  const [onlyUnplanned, setOnlyUnplanned] = useState(() => {
-    if (typeof window === 'undefined') return false;
-    return new URLSearchParams(window.location.search).get('unplanned') === '1';
-  });
+  const [onlyUnplanned, setOnlyUnplanned] = useState(() => searchParams.get('unplanned') === '1');
   const [totalAmount, setTotalAmount] = useState(0);
   const [totalIncome, setTotalIncome] = useState(0);
   const [totalExpense, setTotalExpense] = useState(0);
@@ -119,6 +132,8 @@ export default function ExpensesPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
+  const editTrigger = useRef<HTMLButtonElement | null>(null);
   const { showToast } = useToast();
 
   const buildFilterParams = useCallback((cursor?: string | null) => {
@@ -147,7 +162,6 @@ export default function ExpensesPage() {
     const controller = new AbortController();
     activeRequest.current = controller;
     const { signal } = controller;
-    setIsLoading(true);
     setLoadError(false);
     try {
       const response = await fetch(`/api/expenses?${buildFilterParams()}`, { signal });
@@ -176,18 +190,20 @@ export default function ExpensesPage() {
 
   const loadMore = async () => {
     if (!nextCursor || isLoadingMore) return;
+    const signal = activeRequest.current?.signal;
     setIsLoadingMore(true);
     try {
-      const response = await fetch(`/api/expenses?${buildFilterParams(nextCursor)}`);
+      const response = await fetch(`/api/expenses?${buildFilterParams(nextCursor)}`, { signal });
       if (!response.ok) throw new Error('Failed to load more');
       const data: {
         items: Record<string, unknown>[];
         nextCursor?: string | null;
       } = await response.json();
+      if (signal?.aborted) return;
       setExpenses((current) => [...current, ...(data.items ?? []).map(mapExpenseRow)]);
       setNextCursor(data.nextCursor ?? null);
     } catch {
-      showToast('Không thể tải thêm giao dịch', 'error');
+      if (!signal?.aborted) showToast('Không thể tải thêm giao dịch', 'error');
     } finally {
       setIsLoadingMore(false);
     }
@@ -283,6 +299,16 @@ export default function ExpensesPage() {
     };
   }, [expenses]);
 
+  const openEditor = (expense: Expense, trigger: HTMLButtonElement) => {
+    editTrigger.current = trigger;
+    setEditingExpense(expense);
+  };
+
+  const dismissEditor = () => {
+    setEditingExpense(null);
+    requestAnimationFrame(() => editTrigger.current?.focus({ preventScroll: true }));
+  };
+
   const isViewer = ledgerInfo?.role === 'viewer';
   const showCreatorBadge = Boolean(ledgerInfo?.isShared);
 
@@ -305,7 +331,7 @@ export default function ExpensesPage() {
 
   return (
     <div className="mx-auto min-h-screen w-full max-w-7xl bg-[#f7f9fb] pb-nav">
-      <header className="sticky top-0 z-20 border-b border-slate-200/90 bg-[#f7f9fb]/95 px-4 pb-3.5 pt-4 backdrop-blur-xl md:px-8 md:pb-5 md:pt-6">
+      <header className="sticky top-0 z-20 border-b border-slate-200/90 bg-[#f7f9fb] px-4 pb-3.5 pt-4 md:px-8 md:pb-5 md:pt-6">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
             <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#00a970]">
@@ -317,7 +343,7 @@ export default function ExpensesPage() {
             </h1>
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            <MonthPicker month={month} onChange={setMonth} className="hidden md:inline-flex" />
+            <MonthPicker allowAll month={month} onChange={setMonth} className="hidden md:inline-flex" />
             <Button
               type="button"
               variant="outline"
@@ -340,7 +366,7 @@ export default function ExpensesPage() {
         </div>
 
         <div className="mt-3 flex items-center justify-between gap-2 md:hidden">
-          <MonthPicker month={month} onChange={setMonth} className="h-9 rounded-xl bg-white" />
+          <MonthPicker allowAll month={month} onChange={setMonth} className="h-9 rounded-xl bg-white" />
           {!isViewer ? (
             <Link
               href="/chat"
@@ -354,7 +380,7 @@ export default function ExpensesPage() {
 
         <section className="mt-3 rounded-[20px] border border-slate-200 bg-white px-4 py-3.5 md:mt-4 md:grid md:grid-cols-[minmax(0,1fr)_minmax(20rem,0.85fr)] md:items-center md:gap-8 md:px-6 md:py-5">
           <div className="min-w-0">
-            <p className="text-[11px] text-slate-400">Số dư ròng tháng này</p>
+            <p className="text-[11px] text-slate-400">{month === 'all' ? 'Số dư ròng' : 'Số dư ròng trong tháng'}</p>
             <p className={cn('mt-1 text-[27px] font-semibold leading-none tracking-[-0.05em] tabular-nums', totalAmount >= 0 ? 'text-[#00a970]' : 'text-[#f15b64]')}>
               {totalAmount >= 0 ? '+' : '−'}{formatCurrency(Math.abs(totalAmount))}
             </p>
@@ -441,11 +467,11 @@ export default function ExpensesPage() {
         {!isLoading && loadError ? <div role="alert" className="flex items-center justify-between gap-3 rounded-xl border border-rose-200 bg-white p-4"><p className="text-sm text-rose-800">Không tải được danh sách giao dịch.</p><Button variant="outline" onClick={() => void fetchExpenses()}>Thử lại</Button></div> : null}
         {!isLoading && !loadError && dates.length === 0 ? (activeSearch || activeType !== 'all' || activeAccountId !== 'all' || activeTag !== 'all' || activeReimburse !== 'all' || onlyUnplanned ? <p className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-600">Không tìm thấy giao dịch phù hợp bộ lọc.</p> : <EmptyTransactions />) : null}
         {!isLoading && !loadError && dates.length > 0 ? <>
-          <div className="space-y-5 xl:hidden">{dates.map((date) => <TransactionGroup key={date} date={date} group={groups[date]} isViewer={isViewer} showCreatorBadge={showCreatorBadge} onDelete={setPendingDeleteId} onToggleReimburse={(exp) => void toggleReimburseStatus(exp)} onSaved={() => { void fetchExpenses(); void refreshTags(); }} />)}</div>
+          <div className="space-y-5 xl:hidden">{dates.map((date) => <TransactionGroup key={date} date={date} group={groups[date]} isViewer={isViewer} showCreatorBadge={showCreatorBadge} onDelete={setPendingDeleteId} onToggleReimburse={(exp) => void toggleReimburseStatus(exp)} onEdit={openEditor} />)}</div>
           <section className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white xl:block">
             <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
               <div>
-                <h2 className="font-semibold text-slate-800">Giao dịch trong tháng</h2>
+                <h2 className="font-semibold text-slate-800">{month === 'all' ? 'Tất cả giao dịch' : 'Giao dịch trong tháng'}</h2>
                 <p className="mt-0.5 text-xs text-slate-400">Đang hiển thị {expenses.length} giao dịch</p>
               </div>
               <p className="text-sm font-semibold tabular-nums text-slate-600">Ròng {formatCurrency(totalAmount)}</p>
@@ -487,7 +513,8 @@ export default function ExpensesPage() {
                           )}
                         </td>
                         <td className="max-w-[22rem] px-4 py-3.5">
-                          <span className="block truncate font-medium text-slate-800">{expense.description}</span>
+                          <span className="block truncate font-medium text-slate-800" title={expense.description}>{expense.description}</span>
+                          <DebtTransactionLink expense={expense} />
                           <div className="mt-1 flex flex-wrap items-center gap-1">
                             {expense.type === 'expense' && expense.in_budget_jar === false ? (
                               <span className="inline-block rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600">
@@ -530,15 +557,7 @@ export default function ExpensesPage() {
                         {!isViewer ? (
                           <td className="px-4 py-2">
                             <div className="flex justify-end gap-1">
-                              <ManualTransactionDialog
-                                compact
-                                transaction={{
-                                  ...expense,
-                                  category_id: expense.category.id || null,
-                                  date: expense.date,
-                                }}
-                                onSaved={() => { void fetchExpenses(); void refreshTags(); }}
-                              />
+                              <EditTransactionButton expense={expense} onEdit={openEditor} />
                               <Button type="button" variant="ghost" size="icon-sm" onClick={() => setPendingDeleteId(expense.id)} className="text-slate-300 opacity-0 group-hover:opacity-100 hover:bg-rose-50 hover:text-rose-600 focus-visible:opacity-100" aria-label={`Xóa ${expense.description}`}>
                                 <Trash2 className="size-4" />
                               </Button>
@@ -563,6 +582,14 @@ export default function ExpensesPage() {
           ) : null}
         </> : null}
       </main>
+
+      {editingExpense ? (
+        <ManualTransactionDialog
+          transaction={{ ...editingExpense, category_id: editingExpense.category.id || null }}
+          onDismiss={dismissEditor}
+          onSaved={() => { dismissEditor(); void fetchExpenses(); void refreshTags(); }}
+        />
+      ) : null}
 
       <AlertDialog open={pendingDeleteId !== null} onOpenChange={(open) => !open && setPendingDeleteId(null)}>
         <AlertDialogContent>
@@ -591,7 +618,7 @@ function TransactionGroup({
   showCreatorBadge,
   onDelete,
   onToggleReimburse,
-  onSaved,
+  onEdit,
 }: {
   date: string;
   group: { net: number; items: Expense[] };
@@ -599,11 +626,11 @@ function TransactionGroup({
   showCreatorBadge: boolean;
   onDelete: (id: string) => void;
   onToggleReimburse: (expense: Expense) => void;
-  onSaved: () => void;
+  onEdit: (expense: Expense, trigger: HTMLButtonElement) => void;
 }) {
   return <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
     <div className="flex items-center justify-between border-b border-slate-100 px-3.5 py-2.5"><p className="text-xs font-semibold text-slate-600">{formatShortDate(date)}</p><p className={cn('text-xs font-semibold tabular-nums', group.net >= 0 ? 'text-[#00a970]' : 'text-[#f15b64]')}>{group.net >= 0 ? '+' : '−'}{formatCurrency(Math.abs(group.net))}</p></div>
-    <div className="divide-y divide-slate-100">{group.items.map((expense) => <TransactionRow key={expense.id} expense={expense} isViewer={isViewer} showCreatorBadge={showCreatorBadge} onDelete={() => onDelete(expense.id)} onToggleReimburse={() => onToggleReimburse(expense)} onSaved={onSaved} />)}</div>
+    <div className="divide-y divide-slate-100">{group.items.map((expense) => <TransactionRow key={expense.id} expense={expense} isViewer={isViewer} showCreatorBadge={showCreatorBadge} onDelete={() => onDelete(expense.id)} onToggleReimburse={() => onToggleReimburse(expense)} onEdit={onEdit} />)}</div>
   </section>;
 }
 
@@ -613,14 +640,14 @@ function TransactionRow({
   showCreatorBadge,
   onDelete,
   onToggleReimburse,
-  onSaved,
+  onEdit,
 }: {
   expense: Expense;
   isViewer: boolean;
   showCreatorBadge: boolean;
   onDelete: () => void;
   onToggleReimburse: () => void;
-  onSaved: () => void;
+  onEdit: (expense: Expense, trigger: HTMLButtonElement) => void;
 }) {
   const isTransfer = expense.type === 'transfer';
   return <div className="group flex min-w-0 items-center gap-3 px-3.5 py-3">
@@ -633,6 +660,7 @@ function TransactionRow({
     )}
     <div className="min-w-0 flex-1">
       <p className="truncate text-sm font-medium text-slate-700">{expense.description}</p>
+      <DebtTransactionLink expense={expense} />
       <p className="mt-0.5 truncate text-[11px] text-slate-400">
         {isTransfer
           ? `${expense.account_name || 'Ví'} → ${expense.to_account_name || 'Ví'}`
@@ -672,7 +700,7 @@ function TransactionRow({
     </p>
     {!isViewer ? (
       <div className="ml-0.5 flex shrink-0 items-center gap-0.5">
-        <ManualTransactionDialog compact transaction={{ ...expense, category_id: expense.category.id || null, date: expense.date }} onSaved={onSaved} />
+        <EditTransactionButton expense={expense} onEdit={onEdit} />
         <Button type="button" variant="ghost" size="icon-sm" onClick={onDelete} className="text-slate-300 hover:bg-rose-50 hover:text-[#f15b64]" aria-label={`Xóa ${expense.description}`}><Trash2 className="size-3.5" /></Button>
       </div>
     ) : null}
@@ -681,4 +709,27 @@ function TransactionRow({
 
 function EmptyTransactions() {
   return <div className="flex flex-col items-center py-20 text-center"><span className="flex size-14 items-center justify-center rounded-3xl bg-emerald-50 text-[#00bc7c]"><ReceiptText className="size-6" /></span><h2 className="mt-4 text-base font-semibold text-slate-700">Chưa có giao dịch</h2><p className="mt-1 max-w-56 text-sm leading-5 text-slate-400">Dùng nút Ghi nhanh ở giữa thanh điều hướng để thêm giao dịch.</p></div>;
+}
+
+function EditTransactionButton({ expense, onEdit }: {
+  expense: Expense;
+  onEdit: (expense: Expense, trigger: HTMLButtonElement) => void;
+}) {
+  return (
+    <Button type="button" variant="ghost" size="icon-sm" aria-label={`Sửa ${expense.description}`}
+      className="size-8 text-slate-400 hover:bg-emerald-50 hover:text-emerald-700"
+      onClick={(event) => onEdit(expense, event.currentTarget)}>
+      <PenLine className="size-4" />
+    </Button>
+  );
+}
+
+function DebtTransactionLink({ expense }: { expense: Expense }) {
+  if (!expense.debt_id) return null;
+  const label = [expense.debt_name, expense.debt_creditor].filter(Boolean).join(' · ');
+  return (
+    <Link href={`/debts/${expense.debt_id}`} className="block truncate text-xs font-medium text-emerald-700 hover:underline" title={label} prefetch={false}>
+      {label}
+    </Link>
+  );
 }

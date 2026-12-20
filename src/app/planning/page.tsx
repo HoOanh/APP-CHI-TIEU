@@ -27,23 +27,27 @@ const DebtsWorkspace = dynamic(
   },
 );
 
+const SavingsWorkspace = dynamic(() => import('@/components/SavingsWorkspace'));
+
 function PlanningInner() {
   const searchParams = useSearchParams();
   const router = useRouter();
-  const activeTab = searchParams.get('tab') === 'debts' ? 'debts' : 'budgets';
+  const tab = searchParams.get('tab');
+  const activeTab = tab === 'debts' || tab === 'savings' ? tab : 'budgets';
 
   const handleTabChange = (value: string) => {
-    const nextTab = value === 'debts' ? 'debts' : 'budgets';
+    const nextTab = value === 'debts' || value === 'savings' ? value : 'budgets';
     router.replace(`/planning?tab=${nextTab}`, { scroll: false });
   };
 
   return (
     <Tabs value={activeTab} onValueChange={handleTabChange} className="w-full">
-      <div className="sticky top-0 z-20 border-b border-slate-200/80 bg-[#f7f9fb]/95 px-4 py-2.5 backdrop-blur-xl md:px-8">
+      <div className="sticky top-0 z-20 border-b border-slate-200/80 bg-[#f7f9fb] px-4 py-2.5 md:px-8">
         <div className="mx-auto flex max-w-7xl items-center justify-center">
-          <TabsList aria-label="Quản lý kế hoạch tài chính" className="grid h-10 w-full max-w-md grid-cols-2 rounded-xl bg-slate-200/70 p-1">
+          <TabsList aria-label="Quản lý kế hoạch tài chính" className="grid h-10 w-full max-w-md grid-cols-3 rounded-xl bg-slate-200/70 p-1">
             <TabsTrigger value="budgets" className="rounded-lg text-xs font-semibold sm:text-sm">Ngân sách</TabsTrigger>
             <TabsTrigger value="debts" className="rounded-lg text-xs font-semibold sm:text-sm">Công nợ</TabsTrigger>
+            <TabsTrigger value="savings" className="rounded-lg text-xs font-semibold sm:text-sm">Tiết kiệm</TabsTrigger>
           </TabsList>
         </div>
       </div>
@@ -52,6 +56,9 @@ function PlanningInner() {
       </TabsContent>
       <TabsContent value="debts" className="mt-0 outline-none">
         <DebtsWorkspace embedded />
+      </TabsContent>
+      <TabsContent value="savings" className="mt-0 outline-none">
+        <SavingsWorkspace />
       </TabsContent>
     </Tabs>
   );

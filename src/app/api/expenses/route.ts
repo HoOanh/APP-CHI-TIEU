@@ -4,6 +4,7 @@ import { getBudgetAlert } from '@/lib/budget-alert';
 import { getCurrentUser } from '@/lib/current-user';
 import { assertLedgerAccess, LedgerAccessError, notifyOtherLedgerMembers } from '@/lib/ledger-access';
 import { ensureUserLedgerAndAccount } from '@/lib/ledger-context';
+import { SAVINGS_TRANSFER_UNAVAILABLE, savingsTransferGuard } from '@/lib/savings-transfer';
 import { UNCLASSIFIED_EXPENSE } from '@/lib/schema';
 import { getTagsForExpenses, normalizeTagName, syncExpenseTags } from '@/lib/tags';
 import { formatCurrency, getVietnamToday } from '@/lib/utils';
@@ -113,9 +114,13 @@ export async function GET(request: NextRequest) {
       whereArgs.push(reimburseParam);
     }
 
+    const debtLookup = `FROM debt_payments dp JOIN debts d ON d.id = dp.debt_id
+      WHERE dp.expense_id = e.id
+        AND (d.ledger_id = ? OR (d.ledger_id IS NULL AND d.user_id = ?))`;
     if (search) {
-      whereSql += ' AND (e.description LIKE ? OR e.note LIKE ?)';
-      whereArgs.push(`%${search}%`, `%${search}%`);
+      whereSql += ` AND (e.description LIKE ? OR e.note LIKE ?
+        OR EXISTS (SELECT 1 ${debtLookup} AND (d.name || ' ' || d.creditor LIKE ? OR d.creditor LIKE ?)))`;
+      whereArgs.push(`%${search}%`, `%${search}%`, ledgerId, user.id, `%${search}%`, `%${search}%`);
     }
 
     let cursorSql = '';
@@ -138,6 +143,7 @@ export async function GET(request: NextRequest) {
                 COALESCE(SUM(CASE WHEN e.type = 'income' THEN e.amount ELSE 0 END), 0) AS total_income,
                 COALESCE(SUM(CASE WHEN e.type = 'expense' THEN e.amount ELSE 0 END), 0) AS total_expense
               FROM expenses e
+              LEFT JOIN categories c ON c.id = e.category_id
               ${whereSql}`,
         args: whereArgs,
       }),
@@ -149,6 +155,7 @@ export async function GET(request: NextRequest) {
                      COALESCE(co.color, c.color, '#64748B') AS category_color,
                      a1.name AS account_name, a2.name AS to_account_name,
                      cu.name AS created_by_name, cu.avatar AS created_by_avatar,
+                     d.id AS debt_id, d.name AS debt_name, d.creditor AS debt_creditor,
                      CASE WHEN e.type = 'expense' AND e.category_id IS NOT NULL AND EXISTS (
                        SELECT 1 FROM budget_jars b
                        WHERE (b.ledger_id = ? OR (b.ledger_id IS NULL AND b.user_id = ?))
@@ -161,10 +168,11 @@ export async function GET(request: NextRequest) {
               LEFT JOIN accounts a1 ON e.account_id = a1.id
               LEFT JOIN accounts a2 ON e.to_account_id = a2.id
               LEFT JOIN users cu ON cu.id = COALESCE(e.created_by_user_id, e.user_id)
+              LEFT JOIN debts d ON d.id = (SELECT d.id ${debtLookup} ORDER BY dp.id LIMIT 1)
               ${whereSql}${cursorSql}
               ORDER BY e.expense_date DESC, e.id DESC
               LIMIT ?`,
-        args: [ledgerId, user.id, user.id, ...whereArgs, ...cursorArgs, limit + 1],
+        args: [ledgerId, user.id, user.id, ledgerId, user.id, ...whereArgs, ...cursorArgs, limit + 1],
       }),
       db.execute({
         sql: 'SELECT COUNT(*) AS cnt FROM ledger_members WHERE ledger_id = ?',
@@ -239,6 +247,7 @@ export async function POST(request: NextRequest) {
       reimburse_status,
       tags: rawTags,
       client_request_id,
+      savings_action,
     } = body;
 
     const normalizedReimburse = reimburse_status === 'pending' || reimburse_status === 'settled'
@@ -268,6 +277,7 @@ export async function POST(request: NextRequest) {
       !normalizedDescription ||
       !['income', 'expense', 'transfer'].includes(String(type)) ||
       !isValidDate(finalDate) ||
+      (savings_action !== undefined && (!isTransfer || (savings_action !== 'deposit' && savings_action !== 'withdraw'))) ||
       (!isTransfer && normalizedCategoryId !== null && (!Number.isInteger(normalizedCategoryId) || normalizedCategoryId <= 0))
     ) {
       return NextResponse.json(
@@ -298,11 +308,19 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: 'Chọn ví đích khác ví nguồn.' }, { status: 400 });
       }
       const accCheck = await db.execute({
-        sql: 'SELECT id FROM accounts WHERE ledger_id = ? AND id IN (?, ?) AND archived = 0',
+        sql: 'SELECT id, type FROM accounts WHERE ledger_id = ? AND id IN (?, ?) AND archived = 0',
         args: [ledgerId, resolvedAccountId, resolvedToAccountId],
       });
       if (accCheck.rows.length < 2) {
         return NextResponse.json({ error: 'Ví nguồn hoặc ví đích không hợp lệ.' }, { status: 400 });
+      }
+      if (savings_action) {
+        const jarId = savings_action === 'deposit' ? resolvedToAccountId : resolvedAccountId;
+        const jar = accCheck.rows.find((row) => Number(row.id) === jarId);
+        const wallet = accCheck.rows.find((row) => Number(row.id) !== jarId);
+        if (jar?.type !== 'savings' || !['cash', 'bank', 'ewallet'].includes(String(wallet?.type))) {
+          return NextResponse.json({ error: 'Chọn một hũ tiết kiệm và một ví tiền.' }, { status: 400 });
+        }
       }
     } else {
       const accCheck = await db.execute({
@@ -330,11 +348,21 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    const savingsGuard = (savings_action === 'deposit' || savings_action === 'withdraw') && resolvedToAccountId
+      ? savingsTransferGuard({
+        action: savings_action,
+        ledgerId,
+        fromAccountId: resolvedAccountId,
+        toAccountId: resolvedToAccountId,
+        amount: numericAmount,
+      })
+      : null;
     const insertResult = await db.execute({
       sql: `
         INSERT INTO expenses
           (user_id, ledger_id, account_id, to_account_id, amount, description, note, category_id, expense_date, type, reimburse_status, created_by_user_id, client_request_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        ${savingsGuard?.sql ?? 'WHERE 1'}
         ON CONFLICT(user_id, client_request_id) WHERE client_request_id IS NOT NULL DO NOTHING
       `,
       args: [
@@ -351,6 +379,7 @@ export async function POST(request: NextRequest) {
         isTransfer ? 'none' : normalizedReimburse,
         user.id,
         clientRequestId,
+        ...(savingsGuard?.args ?? []),
       ]
     });
 
@@ -378,6 +407,9 @@ export async function POST(request: NextRequest) {
     });
 
     if (!newExpense.rows[0]) {
+      if (savings_action && !wasInserted) {
+        return NextResponse.json({ error: SAVINGS_TRANSFER_UNAVAILABLE }, { status: 409 });
+      }
       return NextResponse.json({ error: 'Không thể xác nhận giao dịch đã lưu.' }, { status: 500 });
     }
 

@@ -28,6 +28,7 @@ export type FastPathDebtAction =
       action: 'pay_principal' | 'pay_interest' | 'pay_installment' | 'collect_receivable';
       matchedDebt: ActiveDebtCandidate | null;
       hintText: string;
+      inferredAmount?: boolean;
       amount: number;
       date: string;
       periodMonth: string;
@@ -93,63 +94,28 @@ export function matchActiveDebt(
   preferDirection?: DebtDirection,
   preferType?: DebtType,
 ): ActiveDebtCandidate | null {
-  if (!debts.length) return null;
   const normalizedHint = normalizeViText(hint);
+  const pool = debts.filter((debt) =>
+    (!preferDirection || debt.direction === preferDirection)
+    && (!preferType || debt.debtType === preferType),
+  );
+  if (!normalizedHint) return pool.length === 1 ? pool[0] : null;
 
-  let pool = preferDirection ? debts.filter((d) => d.direction === preferDirection) : debts;
-  if (!pool.length) pool = debts;
-
-  if (preferType) {
-    const typedPool = pool.filter((d) => d.debtType === preferType);
-    if (typedPool.length === 1 && !normalizedHint) {
-      return typedPool[0];
-    }
-  }
-  if (pool.length === 1 && !normalizedHint) {
-    return pool[0];
-  }
-  if (!normalizedHint) return null;
-
-  let best: ActiveDebtCandidate | null = null;
-  let bestScore = 0;
-
+  const hintTokens = normalizedHint.split(' ');
+  const exact: ActiveDebtCandidate[] = [];
+  const partial: ActiveDebtCandidate[] = [];
   for (const debt of pool) {
-    const nName = normalizeViText(debt.name);
-    const nCreditor = normalizeViText(debt.creditor);
-    let score = 0;
-
-    if (nCreditor && nCreditor === normalizedHint) {
-      score = 220;
-    } else if (nName === normalizedHint) {
-      score = 180;
-    } else if (nCreditor && (nCreditor.includes(normalizedHint) || normalizedHint.includes(nCreditor))) {
-      score = 110 + nCreditor.split(' ').length * 20;
-    } else if (nName && (nName.includes(normalizedHint) || normalizedHint.includes(nName))) {
-      score = 70 + nName.split(' ').length * 10;
+    const name = normalizeViText(debt.name);
+    const creditor = normalizeViText(debt.creditor);
+    if (normalizedHint === name || normalizedHint === creditor) {
+      exact.push(debt);
     } else {
-      const hintTokens = normalizedHint.split(' ').filter((t) => t.length >= 2);
-      const creditorTokens = new Set(nCreditor.split(' ').filter((t) => t.length >= 2));
-      const nameTokens = new Set(nName.split(' ').filter((t) => t.length >= 2));
-      const creditorOverlap = hintTokens.filter((t) => creditorTokens.has(t)).length;
-      const nameOverlap = hintTokens.filter((t) => nameTokens.has(t)).length;
-      if (creditorOverlap > 0) {
-        score = 45 + creditorOverlap * 25;
-      } else if (nameOverlap > 0) {
-        score = 30 + nameOverlap * 15;
-      }
-    }
-
-    if (score > 0 && preferType && debt.debtType === preferType) {
-      score += 15;
-    }
-
-    if (score > bestScore) {
-      bestScore = score;
-      best = debt;
+      const tokens = new Set(`${name} ${creditor}`.split(' '));
+      if (hintTokens.every((token) => tokens.has(token))) partial.push(debt);
     }
   }
-
-  return bestScore >= 30 ? best : null;
+  const matches = exact.length ? exact : partial;
+  return matches.length === 1 ? matches[0] : null;
 }
 
 export function hasDebtKeyword(message: string): boolean {
@@ -175,145 +141,93 @@ export function parseFastPathDebtMessage(
   activeDebts: ActiveDebtCandidate[],
 ): FastPathDebtAction | null {
   const message = rawMessage.trim();
-  if (!message || /[?;:(),\n]/u.test(message)) return null;
+  if (!message || /[?;\n]/u.test(message)) return null;
+  if (/(?<![\p{L}\p{N}])(?:chưa|đừng|không|dự định|sẽ)(?![\p{L}\p{N}])/iu.test(message)) return null;
   // Ignore pure Q&A questions
   if (/(?<![\p{L}\p{N}])(?:bao nhiêu|mấy|còn nợ|tổng nợ|kiểm tra)(?![\p{L}\p{N}])/iu.test(message)) {
     return null;
   }
 
   const dates = extractChatDates(message, today);
-  if (dates.some((d) => !d.date)) return null;
+  if (dates.length > 1 || dates.some((date) => !date.date)) return null;
   const resolvedDate = dates[0]?.date ?? today;
+  const periodPattern = /(?<![\p{L}\p{N}])(?:trong\s+)?(?:tháng\s+(?:này|trước|sau|\d{1,2}(?:\s*[/\-]\s*\d{4})?)|t\s*\d{1,2}\s*[/\-]\s*\d{4})(?![\p{L}\p{N}])/giu;
   const withoutDates = stripMentions(message, dates);
+  const periodText = [...withoutDates.matchAll(periodPattern)].map((match) => match[0]).join(' ');
+  const paymentText = withoutDates.replace(periodPattern, ' ');
 
-  const moneyMatches = extractChatMoney(withoutDates);
-  const amount = moneyMatches.length === 1 && Number.isSafeInteger(moneyMatches[0].amount) && moneyMatches[0].amount > 0
-    ? moneyMatches[0].amount
+  const moneyMatches = extractChatMoney(paymentText);
+  const money = moneyMatches.length === 1 ? moneyMatches[0] : undefined;
+  const amount = money && Number.isSafeInteger(money.amount) && money.amount > 0
+    && !/[-−]\s*$/u.test(paymentText.slice(0, money.start))
+    ? money.amount
     : 0;
-  const coreText = moneyMatches.length === 1 ? stripMentions(withoutDates, moneyMatches) : withoutDates;
-  const periodMonth = extractPeriodMonthFromText(coreText, resolvedDate);
+  const coreText = money ? stripMentions(paymentText, moneyMatches) : paymentText;
+  const periodMonth = extractPeriodMonthFromText(periodText, resolvedDate);
+  const cleanedForHint = coreText.trim();
 
-  const cleanedForHint = coreText
-    .replace(/(?:trong\s+)?tháng\s+(?:này|trước|sau|\d{1,2}(?:\s*[/\-]\s*\d{4})?)/giu, '')
-    .replace(/\bt\s*\d{1,2}(?:\s*[/\-]\s*\d{4})?\b/giu, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-
-  // 1. Pay Interest / Đáo hạn thẻ tín dụng: "trả lãi ...", "đóng lãi ...", "đáo ...", "đáo hạn ...", "thanh toán thẻ ..."
-  if (/(?<![\p{L}\p{N}])(?:(?:đã\s+)?(?:trả|đóng|thanh\s+toán)\s+(?:tiền\s+)?(?:lãi|thẻ)|đáo(?:\s+(?:hạn|thẻ))?)(?![\p{L}\p{N}])/iu.test(cleanedForHint)) {
-    const hint = cleanedForHint
-      .replace(/(?:đã\s+)?(?:trả|đóng|thanh\s+toán)\s+(?:tiền\s+)?(?:lãi|thẻ)(?:\s+(?:tín\s+dụng|tính\s+dụng|khoản|cho|của))?/giu, '')
-      .replace(/đáo(?:\s+(?:hạn|thẻ))?(?:\s+(?:thẻ|tín\s+dụng|tính\s+dụng|khoản|cho|của))?/giu, '')
-      .trim();
-    const matched = matchActiveDebt(hint, activeDebts, 'payable', 'credit');
-    const inferredAmount = amount > 0
-      ? amount
-      : matched
-        ? estimateMonthlyInterest(
-            Math.max(0, matched.totalAmount - matched.paidAmount),
-            matched.interestRate,
-            matched.interestRatePeriod,
-          )
-        : 0;
-    if (matched && inferredAmount > 0) {
-      return {
-        action: 'pay_interest',
-        matchedDebt: matched,
-        hintText: hint,
-        amount: inferredAmount,
-        date: resolvedDate,
-        periodMonth,
-        note: `Trả lãi kỳ ${periodMonth} qua chat`,
-      };
-    }
-    if (amount > 0) {
-      return {
-        action: 'pay_interest',
-        matchedDebt: matched,
-        hintText: hint,
-        amount,
-        date: resolvedDate,
-        periodMonth,
-        note: `Trả lãi kỳ ${periodMonth} qua chat`,
-      };
-    }
-    return null;
-  }
-
-  // 2. Pay Installment: "đã thanh toán trả góp iPhone tháng này", "đóng trả góp xe 2tr"
-  // Defer new installment purchases ("mua trả góp", "12 tháng", "mỗi tháng") to AI.
-  if (
-    /(?<![\p{L}\p{N}])(?:(?:đã\s+)?(?:thanh toán|trả|đóng)\s+(?:khoản\s+|tiền\s+)?)?trả\s+góp(?![\p{L}\p{N}])/iu.test(cleanedForHint)
-    && !/(?<![\p{L}\p{N}])(?:mua\s+trả\s+góp|\d+\s*(?:tháng|kỳ)|mỗi\s+tháng|hàng\s+tháng)(?![\p{L}\p{N}])/iu.test(message)
-  ) {
-    const hint = cleanedForHint
-      .replace(/(?:đã\s+)?(?:thanh toán|trả|đóng)\s+(?:khoản\s+|tiền\s+)?/giu, '')
-      .replace(/trả\s+góp(?:\s+(?:khoản|cho|của))?/giu, '')
-      .trim();
-    const matched = matchActiveDebt(hint, activeDebts, 'payable', 'installment');
-    const inferredAmount = amount > 0
-      ? amount
-      : matched && matched.installmentAmount > 0
-        ? Math.round(matched.installmentAmount)
-        : 0;
-    if (matched && inferredAmount > 0) {
-      return {
-        action: 'pay_installment',
-        matchedDebt: matched,
-        hintText: hint,
-        amount: inferredAmount,
-        date: resolvedDate,
-        periodMonth,
-        note: `Thanh toán trả góp kỳ ${periodMonth} qua chat`,
-      };
-    }
-    if (amount > 0) {
-      return {
-        action: 'pay_installment',
-        matchedDebt: matched,
-        hintText: hint,
-        amount,
-        date: resolvedDate,
-        periodMonth,
-        note: `Thanh toán trả góp kỳ ${periodMonth} qua chat`,
-      };
-    }
-    return null;
-  }
-
-  // 3. Collect Receivable: "thu nợ ...", "đòi nợ ...", or "<person> trả <money>" matching receivable
-  if (/(?<![\p{L}\p{N}])(?:thu\s+nợ|nhận\s+(?:tiền\s+)?(?:trả\s+)?nợ|đòi\s+nợ)(?![\p{L}\p{N}])/iu.test(cleanedForHint)) {
-    if (amount <= 0) return null;
-    const hint = cleanedForHint
-      .replace(/(?:thu\s+nợ|nhận\s+(?:tiền\s+)?(?:trả\s+)?nợ|đòi\s+nợ)(?:\s+(?:từ|của))?/giu, '')
-      .trim();
-    const matched = matchActiveDebt(hint, activeDebts, 'receivable');
-    return {
+  const paymentPatterns = [
+    {
+      action: 'pay_interest',
+      direction: 'payable',
+      type: 'credit',
+      pattern: /^(?:đã\s+)?(?:(?:trả|đóng|thanh\s+toán)\s+(?:tiền\s+)?(?:lãi\s+)?(?:thẻ(?:\s+(?:tín|tính)\s+dụng)?|(?:tín|tính)\s+dụng)|đáo(?:\s+(?:hạn|thẻ))?(?:\s+(?:thẻ\s+)?(?:tín|tính)\s+dụng)?)(?![\p{L}\p{N}])/iu,
+    },
+    {
+      action: 'pay_interest',
+      direction: 'payable',
+      type: undefined,
+      pattern: /^(?:đã\s+)?(?:trả|đóng|thanh\s+toán)\s+(?:tiền\s+)?lãi(?![\p{L}\p{N}])/iu,
+    },
+    {
+      action: 'pay_installment',
+      direction: 'payable',
+      type: 'installment',
+      pattern: /^(?:đã\s+)?(?:(?:thanh\s+toán|đóng)\s+(?:(?:khoản|tiền)\s+)?)?trả\s+góp(?![\p{L}\p{N}])/iu,
+    },
+    {
       action: 'collect_receivable',
-      matchedDebt: matched,
-      hintText: hint,
-      amount,
-      date: resolvedDate,
-      periodMonth,
-      note: 'Thu nợ qua chat',
-    };
-  }
-
-  // 4. Pay Principal Debt: "trả nợ vợ 1tr", "góp nợ ...", "thanh toán nợ ..."
-  if (/(?<![\p{L}\p{N}])(?:trả\s+nợ|góp\s+nợ|thanh\s+toán\s+nợ|đóng\s+tiền\s+nợ|trả\s+tiền\s+(?:mượn|vay))(?![\p{L}\p{N}])/iu.test(cleanedForHint)) {
-    if (amount <= 0) return null;
-    const hint = cleanedForHint
-      .replace(/(?:trả\s+nợ|góp\s+nợ|thanh\s+toán\s+nợ|đóng\s+tiền\s+nợ|trả\s+tiền\s+(?:mượn|vay))(?:\s+(?:cho|của))?/giu, '')
-      .trim();
-    const matched = matchActiveDebt(hint, activeDebts, 'payable');
-    return {
+      direction: 'receivable',
+      type: undefined,
+      pattern: /^(?:đã\s+)?(?:thu\s+nợ|nhận\s+(?:tiền\s+)?(?:trả\s+)?nợ|đòi\s+nợ)(?![\p{L}\p{N}])/iu,
+    },
+    {
       action: 'pay_principal',
-      matchedDebt: matched,
+      direction: 'payable',
+      type: undefined,
+      pattern: /^(?:đã\s+)?(?:trả\s+nợ|góp\s+nợ|thanh\s+toán\s+nợ|đóng\s+tiền\s+nợ|(?:trả|thanh\s+toán)\s+gốc|trả\s+tiền\s+(?:mượn|vay))(?![\p{L}\p{N}])/iu,
+    },
+  ] as const;
+
+  for (const payment of paymentPatterns) {
+    if (!payment.pattern.test(cleanedForHint)) continue;
+    const hint = cleanedForHint.replace(payment.pattern, '')
+      .replace(/^\s+(?:khoản|cho|của|từ)(?![\p{L}\p{N}])/iu, '')
+      .trim();
+    const inferredAmount = moneyMatches.length === 0;
+    const candidates = inferredAmount && payment.action === 'pay_interest'
+      ? activeDebts.filter((debt) => debt.interestRate > 0)
+      : activeDebts;
+    const matchedDebt = matchActiveDebt(hint, candidates, payment.direction, payment.type);
+    const remaining = matchedDebt ? Math.max(0, matchedDebt.totalAmount - matchedDebt.paidAmount) : 0;
+    let paymentAmount = amount;
+    if (inferredAmount && matchedDebt && payment.action === 'pay_interest') {
+      paymentAmount = estimateMonthlyInterest(remaining, matchedDebt.interestRate, matchedDebt.interestRatePeriod);
+    }
+    if (inferredAmount && matchedDebt && payment.action === 'pay_installment') {
+      const scheduled = matchedDebt.installmentAmount
+        || (matchedDebt.installmentMonths > 0 ? matchedDebt.totalAmount / matchedDebt.installmentMonths : 0);
+      paymentAmount = Math.round(scheduled);
+    }
+    return {
+      action: payment.action,
+      matchedDebt,
       hintText: hint,
-      amount,
+      inferredAmount,
+      amount: paymentAmount,
       date: resolvedDate,
       periodMonth,
-      note: 'Trả nợ qua chat',
+      note: `Ghi qua chat: ${message}`,
     };
   }
 

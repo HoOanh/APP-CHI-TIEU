@@ -1,7 +1,7 @@
 import type { Client } from '@libsql/client';
 
 export const UNCLASSIFIED_EXPENSE = 'Chưa phân loại';
-export const SCHEMA_VERSION = '2026-12-v2.5-debt-upgrade';
+export const SCHEMA_VERSION = '2026-12-v2.6-debt-expense-index';
 
 export async function initializeDatabase(db: Client) {
   await db.execute('PRAGMA foreign_keys = ON').catch(() => {});
@@ -458,6 +458,8 @@ export async function initializeDatabase(db: Client) {
       ON debts(ledger_id, status, debt_type);
     CREATE INDEX IF NOT EXISTS idx_debt_payments_user_debt_date
       ON debt_payments(user_id, debt_id, payment_date);
+    CREATE INDEX IF NOT EXISTS idx_debt_payments_expense
+      ON debt_payments(expense_id) WHERE expense_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS idx_debt_payments_debt_kind_period
       ON debt_payments(debt_id, payment_kind, period_month, payment_date);
     CREATE INDEX IF NOT EXISTS idx_expenses_ledger_account_type

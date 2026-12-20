@@ -13,7 +13,7 @@ import {
   type ActiveDebtCandidate,
   type FastPathDebtAction,
 } from './debt-chat-parser';
-import { createDebtWithOptionalSync, recordDebtPaymentWithSync, type SyncedExpenseSummary } from './debt-payments-sync';
+import { createDebtWithOptionalSync, DebtPaymentConflict, recordDebtPaymentWithSync, type SyncedExpenseSummary } from './debt-payments-sync';
 import { estimateMonthlyInterest, type DebtPaymentKind } from './debt-schedule';
 import { findChatTransactions, saveChatTransactions } from './expense-chat';
 import {
@@ -21,7 +21,6 @@ import {
   parseFastPathTransaction,
   parseFastPathTransfer,
   resolveExplicitImageContextCategory,
-  type FastPathAccount,
   type FastPathMerchantRule,
 } from './fast-path-parser';
 import { answerFinancialQuestion, isFinancialQuestion, type FinancialQaMetric } from './financial-qa';
@@ -37,6 +36,8 @@ import {
 } from './gemini';
 import { assertLedgerAccess, LedgerAccessError, notifyOtherLedgerMembers } from './ledger-access';
 import { ensureUserLedgerAndAccount } from './ledger-context';
+import { parseSavingsChat } from './savings-chat';
+import { SAVINGS_TRANSFER_UNAVAILABLE, savingsTransferGuard } from './savings-transfer';
 import { UNCLASSIFIED_EXPENSE } from './schema';
 import { parseSmartSplitMessage } from './smart-split';
 import { extractHashtagsFromText, syncExpenseTags } from './tags';
@@ -155,7 +156,7 @@ export async function processChatSubmission(input: ChatPipelineInput): Promise<C
       if (saved) {
         return {
           status: 200,
-          body: { saved: true, intent: 'expense', transactions: saved },
+          body: { saved: true, intent: saved[0]?.type === 'transfer' ? 'transfer' : 'expense', transactions: saved },
         };
       }
     }
@@ -202,7 +203,7 @@ export async function processChatSubmission(input: ChatPipelineInput): Promise<C
     const [accountsRes, activeDebtsRes] = await db.batch(
       [
         {
-          sql: `SELECT id, name, is_default
+          sql: `SELECT id, name, type, is_default
                 FROM accounts
                 WHERE ledger_id = ? AND archived = 0
                 ORDER BY is_default DESC, id ASC`,
@@ -226,14 +227,14 @@ export async function processChatSubmission(input: ChatPipelineInput): Promise<C
       'read',
     );
 
-    const accounts: FastPathAccount[] = accountsRes.rows.map((r) => ({
+    const accounts = accountsRes.rows.map((r) => ({
       id: Number(r.id),
       name: String(r.name),
+      type: String(r.type),
       isDefault: Number(r.is_default) === 1,
     }));
-    const selectedAccountId = input.accountId && accounts.some((a) => a.id === input.accountId)
-      ? input.accountId
-      : ctx.defaultAccountId;
+    const explicitAccountId = accounts.find((account) => account.id === input.accountId)?.id;
+    const selectedAccountId = explicitAccountId ?? ctx.defaultAccountId;
 
     const activeDebts: ActiveDebtCandidate[] = activeDebtsRes.rows.map((r) => ({
       id: Number(r.id),
@@ -262,7 +263,94 @@ export async function processChatSubmission(input: ChatPipelineInput): Promise<C
       return { status: 422, body: { error: 'Ngày giao dịch không hợp lệ. Kiểm tra lại ngày/tháng.' } };
     }
 
-    // 5. UNIFIED DEBT & LENDING INTENT (0ms fast-path first, then AI fallback if debt keywords exist)
+    // Check savings and wallet transfers before parsing debts or ordinary expenses.
+    if (isNewText) {
+      const savings = parseSavingsChat({ message: parsedMessage, today, accounts, accountId: input.accountId });
+      if (savings && 'error' in savings) return { status: 422, body: { error: savings.error } };
+
+      const transfer = savings?.transfer ?? parseFastPathTransfer({ message: parsedMessage, today, accounts });
+      if (transfer) {
+        const reqKey = requestId ? `chat:${requestId}:0` : null;
+        const savingsGuard = savings ? savingsTransferGuard({
+          action: savings.action,
+          ledgerId: ctx.ledgerId,
+          fromAccountId: transfer.fromAccountId,
+          toAccountId: transfer.toAccountId,
+          amount: transfer.amount,
+        }) : null;
+        const [insertResult] = await db.batch([
+          {
+            sql: `INSERT INTO expenses
+                    (user_id, ledger_id, account_id, to_account_id, created_by_user_id, source, amount, description, note, category_id, expense_date, type, client_request_id)
+                  SELECT ?, ?, ?, ?, ?, ?, ?, ?, '', NULL, ?, 'transfer', ?
+                  ${savingsGuard?.sql ?? 'WHERE 1'}
+                  ON CONFLICT(user_id, client_request_id) WHERE client_request_id IS NOT NULL DO NOTHING`,
+            args: [
+              userId,
+              ctx.ledgerId,
+              transfer.fromAccountId,
+              transfer.toAccountId,
+              userId,
+              source,
+              transfer.amount,
+              transfer.description,
+              transfer.date,
+              reqKey,
+              ...(savingsGuard?.args ?? []),
+            ],
+          },
+          ...(requestId ? [{
+            sql: `INSERT INTO expense_chat_requests (user_id, request_id)
+                  SELECT ?, ? WHERE EXISTS (
+                    SELECT 1 FROM expenses WHERE user_id = ? AND client_request_id = ? AND ledger_id = ?
+                  )
+                  ON CONFLICT(user_id, request_id) DO NOTHING`,
+            args: [userId, requestId, userId, reqKey, ctx.ledgerId],
+          }] : []),
+        ], 'write');
+        if (insertResult.rowsAffected === 0) {
+          const saved = requestId ? await findChatTransactions(db, userId, requestId) : null;
+          if (saved) return { status: 200, body: { saved: true, intent: 'transfer', transactions: saved } };
+          return { status: 409, body: { error: SAVINGS_TRANSFER_UNAVAILABLE } };
+        }
+
+        const createdId = Number(insertResult.lastInsertRowid);
+        void notifyOtherLedgerMembers(db, sendPushToUser, {
+          ledgerId: ctx.ledgerId,
+          actorUserId: userId,
+          actorName: await getActorName(),
+          title: `Sổ "${grant.ledgerName}" vừa chuyển ví`,
+          body: `${transfer.description} (${formatCurrency(transfer.amount)})`,
+          url: '/expenses',
+        }).catch(() => {});
+        return {
+          status: 201,
+          body: {
+            saved: true,
+            intent: 'transfer',
+            fast_path: true,
+            message: savings ? `Đã chuyển ${formatCurrency(transfer.amount)} từ ${transfer.fromAccountName} sang ${transfer.toAccountName}.` : undefined,
+            transactions: [{
+              id: createdId,
+              amount: transfer.amount,
+              description: transfer.description,
+              note: '',
+              category_id: null,
+              category_name: 'Chuyển ví',
+              account_id: transfer.fromAccountId,
+              account_name: transfer.fromAccountName,
+              to_account_id: transfer.toAccountId,
+              to_account_name: transfer.toAccountName,
+              expense_date: transfer.date,
+              type: 'transfer',
+            }],
+            budgetAlerts: [],
+          },
+        };
+      }
+    }
+
+    // Parse debt and lending intent before ordinary transactions.
     if (isNewText && parsedMessage) {
       const fastDebt = parseFastPathDebtMessage(parsedMessage, today, activeDebts);
       if (fastDebt) {
@@ -271,14 +359,14 @@ export async function processChatSubmission(input: ChatPipelineInput): Promise<C
           userId,
           ledgerId: ctx.ledgerId,
           defaultAccountId: ctx.defaultAccountId,
-          accountId: selectedAccountId,
+          accountId: explicitAccountId,
           action: fastDebt,
           requestId,
           source,
           fastPath: true,
         });
         if (fastDebtOut) {
-          notifyDebtUpdate({
+          if (fastDebtOut.status === 201) notifyDebtUpdate({
             db,
             ledgerId: ctx.ledgerId,
             ledgerName: grant.ledgerName,
@@ -317,7 +405,7 @@ export async function processChatSubmission(input: ChatPipelineInput): Promise<C
           userId,
           ledgerId: ctx.ledgerId,
           defaultAccountId: ctx.defaultAccountId,
-          accountId: selectedAccountId,
+          accountId: explicitAccountId,
           aiDebt,
           activeDebts,
           requestId,
@@ -325,7 +413,7 @@ export async function processChatSubmission(input: ChatPipelineInput): Promise<C
           rawMessage: message,
         });
         if (aiOut) {
-          notifyDebtUpdate({
+          if (aiOut.status === 201) notifyDebtUpdate({
             db,
             ledgerId: ctx.ledgerId,
             ledgerName: grant.ledgerName,
@@ -342,73 +430,6 @@ export async function processChatSubmission(input: ChatPipelineInput): Promise<C
           status: 502,
           body: {
             error: 'AI chưa phân tích được ghi chú công nợ lúc này. Hãy thử lại hoặc kiểm tra API key AI trong Cài đặt.',
-          },
-        };
-      }
-    }
-
-    // 6. Check Fast-Path Transfer ("chuyển 2tr từ Ngân hàng sang Ví chính")
-    if (isNewText) {
-      const transfer = parseFastPathTransfer({ message: parsedMessage, today, accounts });
-      if (transfer) {
-        const reqKey = requestId ? `chat:${requestId}:0` : null;
-        const insertRes = await db.batch([
-          {
-            sql: `INSERT INTO expenses
-                    (user_id, ledger_id, account_id, to_account_id, created_by_user_id, source, amount, description, note, category_id, expense_date, type, client_request_id)
-                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', NULL, ?, 'transfer', ?)
-                  ON CONFLICT(user_id, client_request_id) WHERE client_request_id IS NOT NULL DO NOTHING`,
-            args: [
-              userId,
-              ctx.ledgerId,
-              transfer.fromAccountId,
-              transfer.toAccountId,
-              userId,
-              source,
-              transfer.amount,
-              transfer.description,
-              transfer.date,
-              reqKey,
-            ],
-          },
-          ...(requestId ? [{
-            sql: `INSERT INTO expense_chat_requests (user_id, request_id) VALUES (?, ?)
-                  ON CONFLICT(user_id, request_id) DO NOTHING`,
-            args: [userId, requestId],
-          }] : []),
-        ], 'write');
-        const createdId = Number(insertRes[0].lastInsertRowid) || 0;
-        if (Number(insertRes[0].rowsAffected) > 0) {
-          void notifyOtherLedgerMembers(db, sendPushToUser, {
-            ledgerId: ctx.ledgerId,
-            actorUserId: userId,
-            actorName: await getActorName(),
-            title: `Sổ "${grant.ledgerName}" vừa chuyển ví`,
-            body: `${transfer.description} (${formatCurrency(transfer.amount)})`,
-            url: '/expenses',
-          }).catch(() => {});
-        }
-        return {
-          status: 201,
-          body: {
-            saved: true,
-            intent: 'transfer',
-            fast_path: true,
-            transactions: [{
-              id: createdId,
-              amount: transfer.amount,
-              description: transfer.description,
-              note: '',
-              category_id: null,
-              category_name: 'Chuyển ví',
-              account_id: transfer.fromAccountId,
-              account_name: transfer.fromAccountName,
-              to_account_id: transfer.toAccountId,
-              to_account_name: transfer.toAccountName,
-              expense_date: transfer.date,
-              type: 'transfer',
-            }],
-            budgetAlerts: [],
           },
         };
       }
@@ -948,6 +969,9 @@ export async function processChatSubmission(input: ChatPipelineInput): Promise<C
         body: { error: error.message },
       };
     }
+    if (error instanceof DebtPaymentConflict) {
+      return { status: 409, body: { error: error.message } };
+    }
     if (error instanceof AiRateLimitError) {
       return {
         status: 429,
@@ -1013,7 +1037,7 @@ async function executeFastPathDebtAction(input: {
   userId: number;
   ledgerId: number;
   defaultAccountId: number;
-  accountId: number;
+  accountId?: number;
   action: FastPathDebtAction;
   requestId: string | null;
   source: 'chat' | 'voice' | 'shortcut';
@@ -1081,8 +1105,17 @@ async function executeFastPathDebtAction(input: {
     return null;
   }
 
-  if (!payAction.matchedDebt || payAction.amount <= 0) {
-    return null;
+  if (!payAction.matchedDebt) {
+    return {
+      status: 422,
+      body: { error: 'Chưa xác định được khoản công nợ. Hãy ghi rõ cả tên khoản và tên người hoặc ngân hàng.' },
+    };
+  }
+  if (payAction.amount <= 0) {
+    return {
+      status: 422,
+      body: { error: 'Hãy nhập một số tiền thanh toán hợp lệ cho khoản này.' },
+    };
   }
 
   const paymentKind: DebtPaymentKind =
@@ -1106,10 +1139,15 @@ async function executeFastPathDebtAction(input: {
     accountId,
     syncToExpense: true,
     source,
+    chatRequestId: requestId,
+    inferredAmount: payAction.inferredAmount,
   });
-  if (!result) return null;
-
-  await recordChatRequestIdempotency(db, userId, requestId, result.expenseId);
+  if (!result) {
+    const saved = requestId ? await findChatTransactions(db, userId, requestId) : null;
+    return saved
+      ? { status: 200, body: { saved: true, intent: 'debt', transactions: saved } }
+      : { status: 404, body: { error: 'Khoản công nợ không còn khả dụng.' } };
+  }
 
   const verb =
     paymentKind === 'interest'
@@ -1126,7 +1164,7 @@ async function executeFastPathDebtAction(input: {
       saved: true,
       intent: 'debt',
       fast_path: fastPath,
-      message: `${verb} ${formatCurrency(result.amount)} cho "${result.debtName}" (gốc còn ${formatCurrency(result.remaining)}).`,
+      message: `${verb} ${formatCurrency(result.amount)} cho "${result.debtName}"${result.creditor ? ` (${result.creditor})` : ''} (gốc còn ${formatCurrency(result.remaining)}).`,
       receiptData: {
         action:
           paymentKind === 'interest'
@@ -1158,7 +1196,7 @@ async function executeAiDebtAction(input: {
   userId: number;
   ledgerId: number;
   defaultAccountId: number;
-  accountId: number;
+  accountId?: number;
   aiDebt: Awaited<ReturnType<typeof parseUnifiedDebtAction>>;
   activeDebts: ActiveDebtCandidate[];
   requestId: string | null;
@@ -1250,13 +1288,9 @@ async function executeAiDebtAction(input: {
   }
 
   const preferDirection = aiDebt.action === 'collect_receivable' ? 'receivable' : 'payable';
-  const preferType = aiDebt.action === 'pay_interest'
-    ? 'credit'
-    : aiDebt.action === 'pay_installment'
-      ? 'installment'
-      : undefined;
+  const preferType = aiDebt.action === 'pay_installment' ? 'installment' : undefined;
   const matched = matchActiveDebt(
-    aiDebt.debt_name || aiDebt.counterparty,
+    [aiDebt.debt_name, aiDebt.counterparty].filter(Boolean).join(' '),
     activeDebts,
     preferDirection,
     preferType,
