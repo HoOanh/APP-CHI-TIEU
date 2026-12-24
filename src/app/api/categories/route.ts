@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { getDb } from '@/lib/db';
-import { getCurrentUser } from '@/lib/current-user';
+import { getDb } from '@/server/db';
+import { getCurrentUser } from '@/server/current-user';
 
 const createCategorySchema = z.object({
   name: z.string().trim().min(1, 'Tên danh mục là bắt buộc').max(60, 'Tên danh mục tối đa 60 ký tự'),

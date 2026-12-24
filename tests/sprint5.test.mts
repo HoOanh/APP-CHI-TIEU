@@ -6,8 +6,8 @@ import {
   assertLedgerAccess,
   LedgerAccessError,
   notifyOtherLedgerMembers,
-} from '../src/lib/ledger-access.ts';
-import { initializeDatabase } from '../src/lib/schema.ts';
+} from '../src/server/ledger-access.ts';
+import { initializeDatabase } from '../src/server/schema.ts';
 
 test('assertLedgerAccess enforces owner/editor/viewer RBAC and member isolation', async () => {
   const db = createClient({ url: ':memory:' });

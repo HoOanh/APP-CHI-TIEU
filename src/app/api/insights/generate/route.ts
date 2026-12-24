@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
-import { getCurrentUser } from '@/lib/current-user';
-import { generateWeeklyInsight } from '@/lib/insights';
+import { getCurrentUser } from '@/server/current-user';
+import { generateWeeklyInsight } from '@/features/home/insights';
 
 export async function POST() {
   const user = await getCurrentUser();

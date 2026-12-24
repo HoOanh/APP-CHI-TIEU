@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { getCurrentUser } from '@/lib/current-user';
-import { getDb } from '@/lib/db';
-import { recordDebtPaymentWithSync } from '@/lib/debt-payments-sync';
-import { assertLedgerAccess, LedgerAccessError } from '@/lib/ledger-access';
-import { ensureUserLedgerAndAccount } from '@/lib/ledger-context';
+import { getCurrentUser } from '@/server/current-user';
+import { getDb } from '@/server/db';
+import { recordDebtPaymentWithSync } from '@/features/debts/debt-payments-sync';
+import { assertLedgerAccess, LedgerAccessError } from '@/server/ledger-access';
+import { ensureUserLedgerAndAccount } from '@/server/ledger-context';
 
 const paymentSchema = z.object({
   amount: z.coerce.number().finite().positive(),

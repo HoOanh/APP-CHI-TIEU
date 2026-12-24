@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getDb } from '@/lib/db';
-import { hashPassword } from '@/lib/password';
-import { checkRateLimit, getClientIp } from '@/lib/rate-limit';
+import { getDb } from '@/server/db';
+import { hashPassword } from '@/server/password';
+import { checkRateLimit, getClientIp } from '@/server/rate-limit';
 
 interface RegisterBody {
   name?: unknown;

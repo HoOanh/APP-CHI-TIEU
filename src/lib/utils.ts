@@ -10,6 +10,22 @@ export function formatCurrency(amount: number): string {
   return Math.round(amount).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.') + 'đ';
 }
 
+/** Số rút gọn cho chỗ hẹp: 975k, 1,5tr, 2,1 tỷ. */
+export function formatCompactCurrency(amount: number): string {
+  const short = (value: number) => String(Math.round(value * 10) / 10).replace('.', ',');
+  if (amount >= 999_950_000) return `${short(amount / 1_000_000_000)} tỷ`;
+  if (amount >= 999_500) return `${short(amount / 1_000_000)}tr`;
+  if (amount >= 1_000) return `${Math.round(amount / 1_000)}k`;
+  return formatCurrency(amount);
+}
+
+const WEEKDAY_NAMES = ['Chủ nhật', 'thứ Hai', 'thứ Ba', 'thứ Tư', 'thứ Năm', 'thứ Sáu', 'thứ Bảy'];
+
+export function getWeekdayLabel(date: string): string {
+  const parts = parseIsoDateParts(date);
+  return parts ? WEEKDAY_NAMES[new Date(Date.UTC(parts[0], parts[1] - 1, parts[2])).getUTCDay()] : '';
+}
+
 function parseIsoDateParts(date: string): [number, number, number] | null {
   const match = date.match(/^(\d{4})-(\d{2})-(\d{2})(?:$|T)/);
   if (!match) return null;

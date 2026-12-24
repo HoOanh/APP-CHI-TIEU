@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseSavingsChat } from '../src/lib/savings-chat.ts';
+import { parseSavingsChat } from '../src/features/chat/savings-chat.ts';
 
 const accounts = [
   { id: 1, name: 'Ví chính', type: 'cash', isDefault: true },

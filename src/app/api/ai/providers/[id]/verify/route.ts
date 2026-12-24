@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
-import { getCurrentUser } from '@/lib/current-user';
-import { getProviderSecret, verifyProvider, type AiProtocol } from '@/lib/ai-provider';
-import { getDb } from '@/lib/db';
+import { getCurrentUser } from '@/server/current-user';
+import { getProviderSecret, verifyProvider, type AiProtocol } from '@/features/ai/ai-provider';
+import { getDb } from '@/server/db';
 
 type RouteContext = { params: Promise<{ id: string }> };
 

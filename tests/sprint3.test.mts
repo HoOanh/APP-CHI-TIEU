@@ -5,11 +5,11 @@ import {
   normalizeMerchantKeyword,
   parseFastPathTransaction,
   parseFastPathTransfer,
-} from '../src/lib/fast-path-parser.ts';
-import { answerFinancialQuestion, isFinancialQuestion } from '../src/lib/financial-qa.ts';
-import { simulateDebtPayoff } from '../src/lib/debt-simulator.ts';
-import { authenticateShortcutBearer, generateShortcutToken } from '../src/lib/shortcut-auth.ts';
-import { initializeDatabase } from '../src/lib/schema.ts';
+} from '../src/features/chat/fast-path-parser.ts';
+import { answerFinancialQuestion, isFinancialQuestion } from '../src/features/chat/financial-qa.ts';
+import { simulateDebtPayoff } from '../src/features/debts/debt-simulator.ts';
+import { authenticateShortcutBearer, generateShortcutToken } from '../src/features/shortcuts/shortcut-auth.ts';
+import { initializeDatabase } from '../src/server/schema.ts';
 
 test('Fast-Path 0ms resolves merchant rules, unanimous history, built-in rules, and transfers', () => {
   const categories = [

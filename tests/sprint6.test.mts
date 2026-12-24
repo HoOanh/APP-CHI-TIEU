@@ -1,14 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createClient } from '@libsql/client';
-import { initializeDatabase } from '../src/lib/schema.ts';
-import { parseSmartSplitMessage } from '../src/lib/smart-split.ts';
+import { initializeDatabase } from '../src/server/schema.ts';
+import { parseSmartSplitMessage } from '../src/features/chat/smart-split.ts';
 import {
   extractHashtagsFromText,
   getTagsForExpenses,
   normalizeTagName,
   syncExpenseTags,
-} from '../src/lib/tags.ts';
+} from '../src/features/transactions/tags.ts';
 
 test('parseSmartSplitMessage splits group bills accurately into user expense and receivable debt', () => {
   const split = parseSmartSplitMessage('lẩu 800k chia 4, mình trả', '2026-11-19');

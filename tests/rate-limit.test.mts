@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { checkRateLimit } from '../src/lib/rate-limit.ts';
+import { checkRateLimit } from '../src/server/rate-limit.ts';
 
 test('enforces sliding-window rate limits per key', async () => {
   const key = `test-rate-${Date.now()}`;

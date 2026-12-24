@@ -1,7 +1,7 @@
 'use client';
 
-import { LedgersManager } from '@/components/LedgersManager';
-import { SettingsShell } from '@/components/settings/SettingsShell';
+import { LedgersManager } from '@/features/ledgers/LedgersManager';
+import { SettingsShell } from '@/features/settings/SettingsShell';
 
 export default function SettingsLedgersPage() {
   return (

@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getServerVersionPayload } from '@/lib/app-version';
+import { getServerVersionPayload } from '@/features/app-update/app-version';
 
 export const dynamic = 'force-dynamic';
 

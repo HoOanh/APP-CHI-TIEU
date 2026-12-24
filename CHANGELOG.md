@@ -1,5 +1,23 @@
 # Changelog
 
+## v1.5.0 (2026-12-24)
+
+### Tính năng
+
+- **Tổng quan mới:** card đầu trang cho biết đã chi bao nhiêu phần thu nhập, tháng đang dương hay âm, còn lại bao nhiêu và tổng số dư ví. Bấm tên tháng để xem lại tháng cũ.
+- **Hôm nay còn được chi:** xem mức còn lại của từng hũ theo ngày, trung bình chi mỗi ngày và mức an toàn cho các ngày còn lại. Khi chi lố, app gợi ý mức nên chi từ ngày mai.
+- **Sắp tới và cần chú ý:** gom hũ vượt mức, khoản định kỳ, công nợ sắp đến hạn và danh mục chi quá số lần. Ghi khoản định kỳ ngay tại đây, sửa được số tiền.
+- **Lịch chi tiêu và biểu đồ tuần:** thấy ngay ngày nào chi nhiều. Bấm vào một ngày, danh mục hoặc giao dịch để mở danh sách đã lọc sẵn.
+- **Trang đăng nhập** có giao diện mới.
+
+### Sửa lỗi
+
+- Tổng số dư ví khớp với các ví đang hiển thị.
+- Tỷ lệ chi theo danh mục tính trên toàn bộ chi tiêu của tháng.
+- So sánh với tháng trước theo cùng số ngày.
+- Số lần chi trong tuần đếm đúng khi tuần nằm giữa hai tháng.
+- Tổng kết tuần tách riêng theo từng sổ. Bấm **Viết tổng kết** để tạo bản mới.
+
 ## v1.4.0 (2026-12-20)
 
 ### Tính năng

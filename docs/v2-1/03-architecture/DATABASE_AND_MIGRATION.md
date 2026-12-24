@@ -239,4 +239,4 @@ Vì hệ thống đang chạy trên Turso production với dữ liệu thực c�
      - `idx_expenses_account_type ON expenses(account_id, type, expense_date)`
      - `idx_recurring_due ON recurring_rules(enabled, next_due_date)`
      - `idx_shortcut_hash ON shortcut_keys(key_hash)`
-   - Cập nhật `resetAccountData` trong [reset-account-data.ts](file:///Users/hominhoanh/Documents/source/APP-CHI-TIEU/src/lib/reset-account-data.ts) xóa sạch toàn bộ bảng mới theo đúng thứ tự FK.
+   - Cập nhật `resetAccountData` trong [reset-account-data.ts](file:///Users/hominhoanh/Documents/source/APP-CHI-TIEU/src/server/reset-account-data.ts) xóa sạch toàn bộ bảng mới theo đúng thứ tự FK.

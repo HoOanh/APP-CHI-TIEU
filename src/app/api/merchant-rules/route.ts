@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { getCurrentUser } from '@/lib/current-user';
-import { getDb } from '@/lib/db';
-import { normalizeMerchantKeyword } from '@/lib/fast-path-parser';
-import { ensureUserLedgerAndAccount } from '@/lib/ledger-context';
+import { getCurrentUser } from '@/server/current-user';
+import { getDb } from '@/server/db';
+import { normalizeMerchantKeyword } from '@/features/chat/fast-path-parser';
+import { ensureUserLedgerAndAccount } from '@/server/ledger-context';
 
 const createRuleSchema = z.object({
   keyword: z.string().trim().min(1, 'Nhập từ khóa').max(120),

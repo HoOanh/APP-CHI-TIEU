@@ -11,7 +11,7 @@ Mọi endpoint đều tuân thủ:
 
 | Endpoint | Method | Chức năng & Contract |
 | :--- | :--- | :--- |
-| `/api/auth/forgot-password` | `POST` | Input `{ email }`. Rate limit `5/15m/IP`. Nếu tìm thấy user: tạo token 32B, lưu `SHA-256` vào `auth_tokens` (TTL 30m), gửi mail qua Nodemailer (`src/lib/mailer.ts`). Luôn trả `200 { ok: true }` tránh dò email. |
+| `/api/auth/forgot-password` | `POST` | Input `{ email }`. Rate limit `5/15m/IP`. Nếu tìm thấy user: tạo token 32B, lưu `SHA-256` vào `auth_tokens` (TTL 30m), gửi mail qua Nodemailer (`src/server/mailer.ts`). Luôn trả `200 { ok: true }` tránh dò email. |
 | `/api/auth/reset-password` | `POST` | Input `{ token, password (>=10 chars) }`. Kiểm tra token chưa dùng & còn hạn → hash `scrypt` → update `users.password_hash` + set `used_at` trong transaction. |
 | `/api/profile` | `GET`, `PATCH` | `GET`: trả `{ id, name, email, image, onboardedAt, persona, personas, modules, activeLedgerId }`.<br>`PATCH`: cập nhật `name`, `personas`, `enabledModules`, `activeLedgerId`, hoặc đổi mật khẩu (`currentPassword`, `newPassword`). |
 | `/api/onboarding` | `POST` | Input `{ primaryPersona, personas[], mainAccountName, initialBalance, additionalAccounts[], seedPack }`. Khởi tạo ví, danh mục theo pack, lưu `user_profiles` và set `users.onboarded_at`. |

@@ -1,10 +1,10 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import { SettingsShell } from '@/components/settings/SettingsShell';
+import { SettingsShell } from '@/features/settings/SettingsShell';
 
 const PwaReminderSettings = dynamic(
-  () => import('@/components/PwaReminderSettings').then((module) => module.PwaReminderSettings),
+  () => import('@/features/pwa/PwaReminderSettings').then((module) => module.PwaReminderSettings),
   { loading: () => <div className="h-44 animate-pulse rounded-2xl bg-slate-200/70" /> },
 );
 

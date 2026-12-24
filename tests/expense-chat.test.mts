@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createClient } from '@libsql/client';
-import { findChatTransactions, saveChatTransactions, type ChatTransaction } from '../src/lib/expense-chat.ts';
-import { initializeDatabase } from '../src/lib/schema.ts';
+import { findChatTransactions, saveChatTransactions, type ChatTransaction } from '../src/features/chat/expense-chat.ts';
+import { initializeDatabase } from '../src/server/schema.ts';
 
 test('chat saves a batch once and rolls back the entire batch on failure', async (context) => {
   const db = createClient({ url: ':memory:' });

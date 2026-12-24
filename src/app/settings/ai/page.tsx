@@ -1,10 +1,10 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import { SettingsShell } from '@/components/settings/SettingsShell';
+import { SettingsShell } from '@/features/settings/SettingsShell';
 
 const AiProvidersSettings = dynamic(
-  () => import('@/components/AiProvidersSettings').then((module) => module.AiProvidersSettings),
+  () => import('@/features/ai/AiProvidersSettings').then((module) => module.AiProvidersSettings),
   { loading: () => <div className="h-44 animate-pulse rounded-2xl bg-slate-200/70" /> },
 );
 

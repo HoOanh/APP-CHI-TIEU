@@ -1,13 +1,13 @@
 import type { Metadata, Viewport } from "next";
 import { Suspense } from "react";
 import "./globals.css";
-import { AppLoading } from "@/components/AppLoading";
+import { AppLoading } from "@/components/shared/AppLoading";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Toaster } from "@/components/ui/toaster";
-import { AppShell } from "@/components/AppShell";
-import { AppVersionGuard } from "@/components/AppVersionGuard";
-import { getCurrentUser } from "@/lib/current-user";
-import { PwaServiceWorker } from "@/components/PwaServiceWorker";
+import { AppShell } from "@/components/layout/AppShell";
+import { AppVersionGuard } from "@/features/app-update/AppVersionGuard";
+import { getCurrentUser } from "@/server/current-user";
+import { PwaServiceWorker } from "@/features/pwa/PwaServiceWorker";
 
 export const metadata: Metadata = {
   applicationName: "ARC Irobot",

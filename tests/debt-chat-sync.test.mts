@@ -5,7 +5,7 @@ import {
   matchActiveDebt,
   parseFastPathDebtMessage,
   type ActiveDebtCandidate,
-} from '../src/lib/debt-chat-parser.ts';
+} from '../src/features/chat/debt-chat-parser.ts';
 
 const SAMPLE_DEBTS: ActiveDebtCandidate[] = [
   {

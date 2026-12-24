@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getCurrentUser } from '@/lib/current-user';
-import { getDb } from '@/lib/db';
-import { advanceDueDate } from '@/lib/reminders-worker';
+import { getCurrentUser } from '@/server/current-user';
+import { getDb } from '@/server/db';
+import { advanceDueDate } from '@/features/recurring/reminders-worker';
 
 interface RouteContext {
   params: Promise<{ id: string }>;

@@ -6,7 +6,7 @@ import {
   compareSemver,
   getServerVersionPayload,
   isNewerAppVersion,
-} from '../src/lib/app-version.ts';
+} from '../src/features/app-update/app-version.ts';
 
 test('compareSemver orders numeric major.minor.patch versions accurately', () => {
   assert.equal(compareSemver('1.3.0', '1.2.2'), 1);

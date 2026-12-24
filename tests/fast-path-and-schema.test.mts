@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createClient } from '@libsql/client';
-import { parseMultiLineChatTransactions } from '../src/lib/chat-transaction-text.ts';
-import { parseFastPathTransaction } from '../src/lib/fast-path-parser.ts';
-import { initializeDatabase } from '../src/lib/schema.ts';
+import { parseMultiLineChatTransactions } from '../src/features/chat/chat-transaction-text.ts';
+import { parseFastPathTransaction } from '../src/features/chat/fast-path-parser.ts';
+import { initializeDatabase } from '../src/server/schema.ts';
 
 test('Fast-Path 0ms matches user category and budget jar names cleanly', () => {
   const categories = [

@@ -1,4 +1,4 @@
-import { DebtsWorkspace } from '@/components/debts/DebtsWorkspace';
+import { DebtsWorkspace } from '@/features/debts/DebtsWorkspace';
 
 export default function DebtsPage() {
   return <DebtsWorkspace />;

@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getCurrentUser } from '@/lib/current-user';
-import { getDb } from '@/lib/db';
+import { getCurrentUser } from '@/server/current-user';
+import { getDb } from '@/server/db';
 import {
   MAX_CHAT_IMAGES,
   MAX_CHAT_IMAGE_BYTES,
   processChatSubmission,
   type ChatImagePayload,
-} from '@/lib/chat-pipeline';
-import type { PendingTransactionForCorrection } from '@/lib/gemini';
+} from '@/features/chat/chat-pipeline';
+import type { PendingTransactionForCorrection } from '@/features/ai/gemini';
 
 export async function POST(request: NextRequest) {
   try {

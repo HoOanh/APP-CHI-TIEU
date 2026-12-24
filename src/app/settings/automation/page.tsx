@@ -1,8 +1,8 @@
 'use client';
 
-import { RecurringRulesManager } from '@/components/RecurringRulesManager';
-import { ShortcutsSettings } from '@/components/ShortcutsSettings';
-import { SettingsShell } from '@/components/settings/SettingsShell';
+import { RecurringRulesManager } from '@/features/recurring/RecurringRulesManager';
+import { ShortcutsSettings } from '@/features/shortcuts/ShortcutsSettings';
+import { SettingsShell } from '@/features/settings/SettingsShell';
 
 export default function SettingsAutomationPage() {
   return (

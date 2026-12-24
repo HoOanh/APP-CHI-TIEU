@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { getCurrentUser } from '@/lib/current-user';
-import { getDb } from '@/lib/db';
-import { normalizeMerchantKeyword } from '@/lib/fast-path-parser';
-import { ensureUserLedgerAndAccount } from '@/lib/ledger-context';
-import { UNCLASSIFIED_EXPENSE } from '@/lib/schema';
+import { getCurrentUser } from '@/server/current-user';
+import { getDb } from '@/server/db';
+import { normalizeMerchantKeyword } from '@/features/chat/fast-path-parser';
+import { ensureUserLedgerAndAccount } from '@/server/ledger-context';
+import { UNCLASSIFIED_EXPENSE } from '@/server/schema';
 
 const csvImportRowSchema = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),

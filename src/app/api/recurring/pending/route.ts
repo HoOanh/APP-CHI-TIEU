@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
-import { getCurrentUser } from '@/lib/current-user';
-import { getDb } from '@/lib/db';
-import { materializeDueOccurrences } from '@/lib/reminders-worker';
+import { getCurrentUser } from '@/server/current-user';
+import { getDb } from '@/server/db';
+import { materializeDueOccurrences } from '@/features/recurring/reminders-worker';
 
 export async function GET() {
   const user = await getCurrentUser();

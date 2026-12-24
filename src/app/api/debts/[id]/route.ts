@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { getCurrentUser } from '@/lib/current-user';
-import { getDb } from '@/lib/db';
-import { assertLedgerAccess, LedgerAccessError, type LedgerRole } from '@/lib/ledger-access';
+import { getCurrentUser } from '@/server/current-user';
+import { getDb } from '@/server/db';
+import { assertLedgerAccess, LedgerAccessError, type LedgerRole } from '@/server/ledger-access';
 import { getCurrentMonth } from '@/lib/utils';
 
 interface RouteContext {

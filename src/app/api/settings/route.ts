@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getDb } from '@/lib/db';
-import { getCurrentUser } from '@/lib/current-user';
-import { encryptSecret } from '@/lib/secrets';
+import { getDb } from '@/server/db';
+import { getCurrentUser } from '@/server/current-user';
+import { encryptSecret } from '@/server/secrets';
 
 const SECRET_SETTING_KEYS = new Set([
   'gemini_api_key',

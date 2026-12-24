@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getCurrentUser } from '@/lib/current-user';
-import { getDb } from '@/lib/db';
+import { getCurrentUser } from '@/server/current-user';
+import { getDb } from '@/server/db';
 import {
   buildDebtReminders,
   buildInstallmentPlan,
@@ -11,11 +11,11 @@ import {
   type DebtScheduleInput,
   type DebtType,
   type InterestRatePeriod,
-} from '@/lib/debt-schedule';
-import { assertLedgerAccess, LedgerAccessError } from '@/lib/ledger-access';
-import { ensureUserLedgerAndAccount } from '@/lib/ledger-context';
-import { UNCLASSIFIED_EXPENSE } from '@/lib/schema';
-import { normalizeTagName } from '@/lib/tags';
+} from '@/features/debts/debt-schedule';
+import { assertLedgerAccess, LedgerAccessError } from '@/server/ledger-access';
+import { ensureUserLedgerAndAccount } from '@/server/ledger-context';
+import { UNCLASSIFIED_EXPENSE } from '@/server/schema';
+import { normalizeTagName } from '@/features/transactions/tags';
 import { getCurrentMonth, getVietnamToday } from '@/lib/utils';
 
 type Period = 'daily' | 'monthly' | 'quarterly' | 'yearly';

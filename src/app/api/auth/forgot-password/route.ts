@@ -1,9 +1,9 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { getDb } from '@/lib/db';
-import { sendPasswordResetEmail } from '@/lib/mailer';
-import { checkRateLimit, getClientIp } from '@/lib/rate-limit';
+import { getDb } from '@/server/db';
+import { sendPasswordResetEmail } from '@/server/mailer';
+import { checkRateLimit, getClientIp } from '@/server/rate-limit';
 
 const forgotSchema = z.object({
   email: z.string().trim().email(),

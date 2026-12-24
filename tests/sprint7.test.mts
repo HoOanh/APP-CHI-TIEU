@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createClient } from '@libsql/client';
-import { evaluateBudgetJar, computeSafeToSpend } from '../src/lib/budget-evaluator.ts';
-import { saveChatTransactions } from '../src/lib/expense-chat.ts';
-import { resolveExplicitImageContextCategory } from '../src/lib/fast-path-parser.ts';
-import { initializeDatabase, UNCLASSIFIED_EXPENSE } from '../src/lib/schema.ts';
+import { evaluateBudgetJar } from '../src/features/budgets/budget-evaluator.ts';
+import { saveChatTransactions } from '../src/features/chat/expense-chat.ts';
+import { resolveExplicitImageContextCategory } from '../src/features/chat/fast-path-parser.ts';
+import { initializeDatabase, UNCLASSIFIED_EXPENSE } from '../src/server/schema.ts';
 
 test('resolveExplicitImageContextCategory groups image transactions by user context message', () => {
   const categories = [
@@ -42,11 +42,6 @@ test('evaluateBudgetJar supports 80%, 100%, and overspend-only (>100%) threshold
   // Default >100% (101) only triggers when strictly greater than 100%
   assert.equal(evaluateBudgetJar({ ...base, warning_percent: 101, spent_amount: 1_000_000 }, '2026-11-15').highestAlert, null);
   assert.equal(evaluateBudgetJar({ ...base, warning_percent: 101, spent_amount: 1_000_001 }, '2026-11-15').highestAlert?.severity, 'danger');
-
-  // Empty daily jars => activeJarsCount = 0
-  const monthlyOnlySafe = computeSafeToSpend([{ ...base, spent_amount: 200_000 }], '2026-11', '2026-11-15');
-  assert.equal(monthlyOnlySafe.activeJarsCount, 0);
-  assert.equal(monthlyOnlySafe.dailySafeToSpend, 0);
 });
 
 test('Unclassified / unplanned transactions save cleanly without failing when category_id is null or Chưa phân loại', async () => {

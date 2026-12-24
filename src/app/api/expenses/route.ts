@@ -1,14 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getDb } from '@/lib/db';
-import { getBudgetAlert } from '@/lib/budget-alert';
-import { getCurrentUser } from '@/lib/current-user';
-import { assertLedgerAccess, LedgerAccessError, notifyOtherLedgerMembers } from '@/lib/ledger-access';
-import { ensureUserLedgerAndAccount } from '@/lib/ledger-context';
-import { SAVINGS_TRANSFER_UNAVAILABLE, savingsTransferGuard } from '@/lib/savings-transfer';
-import { UNCLASSIFIED_EXPENSE } from '@/lib/schema';
-import { getTagsForExpenses, normalizeTagName, syncExpenseTags } from '@/lib/tags';
+import { getDb } from '@/server/db';
+import { getBudgetAlert } from '@/features/budgets/budget-alert';
+import { getCurrentUser } from '@/server/current-user';
+import { assertLedgerAccess, LedgerAccessError, notifyOtherLedgerMembers } from '@/server/ledger-access';
+import { ensureUserLedgerAndAccount } from '@/server/ledger-context';
+import { SAVINGS_TRANSFER_UNAVAILABLE, savingsTransferGuard } from '@/features/savings/savings-transfer';
+import { UNCLASSIFIED_EXPENSE } from '@/server/schema';
+import { getTagsForExpenses, normalizeTagName, syncExpenseTags } from '@/features/transactions/tags';
 import { formatCurrency, getVietnamToday } from '@/lib/utils';
-import { sendPushToUser } from '@/lib/web-push';
+import { sendPushToUser } from '@/features/pwa/web-push';
 
 export async function GET(request: NextRequest) {
   try {

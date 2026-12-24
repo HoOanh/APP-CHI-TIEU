@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { evaluateBudgetJar } from '@/lib/budget-evaluator';
-import { getCurrentUser } from '@/lib/current-user';
-import { getDb } from '@/lib/db';
-import { assertLedgerAccess, LedgerAccessError } from '@/lib/ledger-access';
-import { ensureUserLedgerAndAccount } from '@/lib/ledger-context';
+import { evaluateBudgetJar } from '@/features/budgets/budget-evaluator';
+import { getCurrentUser } from '@/server/current-user';
+import { getDb } from '@/server/db';
+import { assertLedgerAccess, LedgerAccessError } from '@/server/ledger-access';
+import { ensureUserLedgerAndAccount } from '@/server/ledger-context';
 import { getVietnamToday } from '@/lib/utils';
 
 export async function GET(request: NextRequest) {
@@ -65,10 +65,13 @@ export async function GET(request: NextRequest) {
       args: [today, today, weekStartStr, weekEndStr, user.id, ledgerId, user.id, month],
     });
 
+    // "Hôm nay" / "tuần này" chỉ có nghĩa với ngân sách của tháng hiện tại.
+    const isCurrentMonth = month === today.slice(0, 7);
+
     const enriched = result.rows.map((budget) => {
-      const todaySpent = Number(budget.today_spent) || 0;
-      const todayCount = Number(budget.today_count) || 0;
-      const weekCount = Number(budget.week_count) || 0;
+      const todaySpent = isCurrentMonth ? Number(budget.today_spent) || 0 : 0;
+      const todayCount = isCurrentMonth ? Number(budget.today_count) || 0 : 0;
+      const weekCount = isCurrentMonth ? Number(budget.week_count) || 0 : 0;
       const monthCount = Number(budget.month_count) || 0;
 
       const evaluated = evaluateBudgetJar(

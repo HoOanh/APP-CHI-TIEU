@@ -6,7 +6,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
-const BudgetsPage = dynamic(() => import('@/app/budgets/page'), {
+const BudgetsPage = dynamic(() => import('@/features/budgets/BudgetsPage').then((mod) => mod.BudgetsPage), {
   loading: () => (
     <div className="space-y-4 p-4">
       <Skeleton className="h-28 w-full rounded-2xl" />
@@ -16,7 +16,7 @@ const BudgetsPage = dynamic(() => import('@/app/budgets/page'), {
 });
 
 const DebtsWorkspace = dynamic(
-  () => import('@/components/debts/DebtsWorkspace').then((mod) => mod.DebtsWorkspace),
+  () => import('@/features/debts/DebtsWorkspace').then((mod) => mod.DebtsWorkspace),
   {
     loading: () => (
       <div className="space-y-4 p-4">
@@ -27,7 +27,7 @@ const DebtsWorkspace = dynamic(
   },
 );
 
-const SavingsWorkspace = dynamic(() => import('@/components/SavingsWorkspace'));
+const SavingsWorkspace = dynamic(() => import('@/features/savings/SavingsWorkspace'));
 
 function PlanningInner() {
   const searchParams = useSearchParams();

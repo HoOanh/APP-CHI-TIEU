@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { getDb } from '@/lib/db';
-import { getCurrentUser } from '@/lib/current-user';
+import { getDb } from '@/server/db';
+import { getCurrentUser } from '@/server/current-user';
 
 interface RouteContext { params: Promise<{ id: string }> }
 

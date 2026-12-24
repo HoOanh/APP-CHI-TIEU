@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
-import { auth } from '@/lib/auth';
-import { isGoogleAuthConfigured } from '@/lib/current-user';
+import { auth } from '@/server/auth';
+import { isGoogleAuthConfigured } from '@/server/current-user';
 
 export default async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;

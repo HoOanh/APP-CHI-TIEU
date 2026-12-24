@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getCurrentUser } from '@/lib/current-user';
-import { DEFAULT_GEMINI_MODELS } from '@/lib/ai-defaults';
+import { getCurrentUser } from '@/server/current-user';
+import { DEFAULT_GEMINI_MODELS } from '@/features/ai/ai-defaults';
 import {
   discoverSystemGeminiModels,
   getUserAiPreferences,
   isRecord,
   saveUserAiPreferences,
-} from '@/lib/ai-provider';
+} from '@/features/ai/ai-provider';
 
 export async function GET() {
   const user = await getCurrentUser();

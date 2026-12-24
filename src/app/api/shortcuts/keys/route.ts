@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { getCurrentUser } from '@/lib/current-user';
-import { getDb } from '@/lib/db';
-import { ensureUserLedgerAndAccount } from '@/lib/ledger-context';
-import { generateShortcutToken } from '@/lib/shortcut-auth';
+import { getCurrentUser } from '@/server/current-user';
+import { getDb } from '@/server/db';
+import { ensureUserLedgerAndAccount } from '@/server/ledger-context';
+import { generateShortcutToken } from '@/features/shortcuts/shortcut-auth';
 
 const createKeySchema = z.object({
   name: z.string().trim().min(1, 'Nhập tên phím tắt').max(60),

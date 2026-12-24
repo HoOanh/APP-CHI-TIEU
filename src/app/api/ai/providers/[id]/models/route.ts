@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getDb } from '@/lib/db';
-import { getCurrentUser } from '@/lib/current-user';
+import { getDb } from '@/server/db';
+import { getCurrentUser } from '@/server/current-user';
 
 type RouteContext = { params: Promise<{ id: string }> };
 

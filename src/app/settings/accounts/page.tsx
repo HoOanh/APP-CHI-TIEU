@@ -1,7 +1,7 @@
 'use client';
 
-import { AccountsManager } from '@/components/AccountsManager';
-import { SettingsShell } from '@/components/settings/SettingsShell';
+import { AccountsManager } from '@/features/accounts/AccountsManager';
+import { SettingsShell } from '@/features/settings/SettingsShell';
 
 export default function SettingsAccountsPage() {
   return (

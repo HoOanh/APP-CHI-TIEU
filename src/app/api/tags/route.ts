@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { getCurrentUser } from '@/lib/current-user';
-import { getDb } from '@/lib/db';
-import { assertLedgerAccess, LedgerAccessError } from '@/lib/ledger-access';
-import { ensureUserLedgerAndAccount } from '@/lib/ledger-context';
-import { normalizeTagName, pickTagColor } from '@/lib/tags';
+import { getCurrentUser } from '@/server/current-user';
+import { getDb } from '@/server/db';
+import { assertLedgerAccess, LedgerAccessError } from '@/server/ledger-access';
+import { ensureUserLedgerAndAccount } from '@/server/ledger-context';
+import { normalizeTagName, pickTagColor } from '@/features/transactions/tags';
 
 const createTagSchema = z.object({
   name: z.string().trim().min(1, 'Nhập tên tag').max(36),

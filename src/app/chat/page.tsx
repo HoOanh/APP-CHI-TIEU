@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { TransactionChat } from '@/components/TransactionChat';
+import { TransactionChat } from '@/features/chat/TransactionChat';
 
 export const metadata: Metadata = {
   title: 'Ghi nhanh ARC',

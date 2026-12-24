@@ -1,9 +1,9 @@
 import { timingSafeEqual } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { getDb } from '@/lib/db';
-import { generateWeeklyInsight, getLatestWeeklyInsight } from '@/lib/insights';
-import { processDebtReminderPushes, processRecurringReminderPushes } from '@/lib/reminders-worker';
-import { sendPushToUser } from '@/lib/web-push';
+import { getDb } from '@/server/db';
+import { generateWeeklyInsight, getLatestWeeklyInsight } from '@/features/home/insights';
+import { processDebtReminderPushes, processRecurringReminderPushes } from '@/features/recurring/reminders-worker';
+import { sendPushToUser } from '@/features/pwa/web-push';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;

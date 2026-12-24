@@ -3,13 +3,12 @@ import assert from 'node:assert/strict';
 import { createClient } from '@libsql/client';
 import {
   computeRolloverCarryover,
-  computeSafeToSpend,
   evaluateBudgetJar,
-} from '../src/lib/budget-evaluator.ts';
-import { advanceDueDate, materializeDueOccurrences } from '../src/lib/reminders-worker.ts';
-import { initializeDatabase } from '../src/lib/schema.ts';
+} from '../src/features/budgets/budget-evaluator.ts';
+import { advanceDueDate, materializeDueOccurrences } from '../src/features/recurring/reminders-worker.ts';
+import { initializeDatabase } from '../src/server/schema.ts';
 
-test('Budget evaluator calculates rollover carryover, frequency alerts, and Safe-to-Spend', () => {
+test('Budget evaluator calculates rollover carryover and frequency alerts', () => {
   assert.equal(
     computeRolloverCarryover({
       budgetAmount: 3_000_000,
@@ -74,19 +73,6 @@ test('Budget evaluator calculates rollover carryover, frequency alerts, and Safe
   assert.equal(evaluatedMonthlyExact.highestAlert, null);
   const evaluatedMonthlyOver = evaluateBudgetJar({ ...monthlyJar, spent_amount: 5_100_000 }, '2026-11-20');
   assert.equal(evaluatedMonthlyOver.highestAlert?.severity, 'danger');
-
-  // Safe-to-Spend ONLY counts daily jars and caps dailySafeToSpend at configured daily limit
-  const safe = computeSafeToSpend([jar, monthlyJar], '2026-11', '2026-11-21'); // 10 days left (21..30)
-  assert.equal(safe.activeJarsCount, 1);
-  assert.equal(safe.daysLeft, 10);
-  assert.equal(safe.totalBudgetRemaining, 2_000_000);
-  assert.equal(safe.dailySafeToSpend, 100_000);
-  assert.equal(safe.dailyConfiguredLimit, 100_000);
-  assert.equal(safe.todayRemaining, 60_000);
-
-  // When remaining budget drops below configured daily cap, dailySafeToSpend tightens down
-  const tightSafe = computeSafeToSpend([{ ...jar, spent_amount: 3_000_000 }], '2026-11', '2026-11-21');
-  assert.equal(tightSafe.dailySafeToSpend, 50_000);
 });
 
 test('Recurring reminders advance due dates cleanly and NEVER auto-deduct expenses', async () => {
@@ -114,4 +100,26 @@ test('Recurring reminders advance due dates cleanly and NEVER auto-deduct expens
   // Assert zero auto-deducted expenses
   const exps = await db.execute("SELECT COUNT(*) AS cnt FROM expenses WHERE user_id = 1");
   assert.equal(Number(exps.rows[0].cnt), 0);
+});
+
+test('Day/week usage of the current month does not alert on another month\'s budget', () => {
+  const jar = {
+    id: 1,
+    category_name: 'Ăn uống',
+    month: '2027-01',
+    budget_amount: 4_030_000,
+    budget_basis: 'daily' as const,
+    daily_amount: 130_000,
+    warning_percent: 80,
+    frequency_limit: 1,
+    spent_amount: 0,
+    today_spent: 150_000,
+    today_count: 3,
+    week_count: 5,
+  };
+  for (const frequency_period of ['day', 'week']) {
+    assert.deepEqual(evaluateBudgetJar({ ...jar, frequency_period }, '2026-12-24').alerts, []);
+    const current = evaluateBudgetJar({ ...jar, frequency_period }, '2027-01-05').alerts;
+    assert.deepEqual(current.map((alert) => alert.type), ['daily_limit', 'frequency']);
+  }
 });

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getCurrentUser } from '@/lib/current-user';
-import { getDb } from '@/lib/db';
-import { getWebPushPublicKey, removePushSubscription, upsertPushSubscription } from '@/lib/web-push';
+import { getCurrentUser } from '@/server/current-user';
+import { getDb } from '@/server/db';
+import { getWebPushPublicKey, removePushSubscription, upsertPushSubscription } from '@/features/pwa/web-push';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);

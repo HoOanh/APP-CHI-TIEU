@@ -8,20 +8,20 @@ import {
   hasDebtKeyword,
   parseFastPathDebtMessage,
   type ActiveDebtCandidate,
-} from '../src/lib/debt-chat-parser.ts';
+} from '../src/features/chat/debt-chat-parser.ts';
 import {
   createDebtWithOptionalSync,
   recordDebtPaymentWithSync,
-} from '../src/lib/debt-payments-sync.ts';
+} from '../src/features/debts/debt-payments-sync.ts';
 import {
   buildDebtReminders,
   buildInstallmentPlan,
   clampDayToMonth,
   computeDebtCycleStatus,
   estimateMonthlyInterest,
-} from '../src/lib/debt-schedule.ts';
-import { simulateDebtPayoff } from '../src/lib/debt-simulator.ts';
-import { initializeDatabase, SCHEMA_VERSION } from '../src/lib/schema.ts';
+} from '../src/features/debts/debt-schedule.ts';
+import { simulateDebtPayoff } from '../src/features/debts/debt-simulator.ts';
+import { initializeDatabase, SCHEMA_VERSION } from '../src/server/schema.ts';
 
 test('initializeDatabase creates v2.4 debt columns and indexes cleanly', async () => {
   const db = createClient({ url: ':memory:' });

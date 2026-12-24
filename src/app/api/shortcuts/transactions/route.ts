@@ -4,9 +4,9 @@ import {
   MAX_CHAT_IMAGE_BYTES,
   processChatSubmission,
   type ChatImagePayload,
-} from '@/lib/chat-pipeline';
-import { getDb } from '@/lib/db';
-import { authenticateShortcutBearer } from '@/lib/shortcut-auth';
+} from '@/features/chat/chat-pipeline';
+import { getDb } from '@/server/db';
+import { authenticateShortcutBearer } from '@/features/shortcuts/shortcut-auth';
 import { formatCurrency } from '@/lib/utils';
 
 export async function POST(request: NextRequest) {

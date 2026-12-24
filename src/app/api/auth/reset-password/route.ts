@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { getDb } from '@/lib/db';
-import { hashPassword } from '@/lib/password';
-import { checkRateLimit, getClientIp } from '@/lib/rate-limit';
+import { getDb } from '@/server/db';
+import { hashPassword } from '@/server/password';
+import { checkRateLimit, getClientIp } from '@/server/rate-limit';
 
 const resetSchema = z.object({
   token: z.string().trim().min(16),

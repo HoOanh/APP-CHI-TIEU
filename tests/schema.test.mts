@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createClient } from '@libsql/client';
-import { initializeDatabase } from '../src/lib/schema.ts';
-import { resetAccountData } from '../src/lib/reset-account-data.ts';
+import { initializeDatabase } from '../src/server/schema.ts';
+import { resetAccountData } from '../src/server/reset-account-data.ts';
 
 test('isolates budgets and transactions by user', async (context) => {
   const directory = await mkdtemp(path.join(tmpdir(), 'chi-tieu-schema-'));

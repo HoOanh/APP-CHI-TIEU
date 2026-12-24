@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { getCurrentUser } from '@/lib/current-user';
-import { getDb } from '@/lib/db';
-import { getUserLedgerContext } from '@/lib/ledger-context';
+import { getCurrentUser } from '@/server/current-user';
+import { getDb } from '@/server/db';
+import { getUserLedgerContext } from '@/server/ledger-context';
 import {
   ALL_MODULE_KEYS,
   isPersonaId,
@@ -10,7 +10,7 @@ import {
   type EnabledModules,
   type PersonaId,
 } from '@/lib/modules';
-import { hashPassword, verifyPassword } from '@/lib/password';
+import { hashPassword, verifyPassword } from '@/server/password';
 
 const patchProfileSchema = z.object({
   name: z.string().trim().min(1, 'Tên hiển thị không được để trống.').max(80).optional(),

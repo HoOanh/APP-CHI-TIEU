@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getCurrentUser } from '@/lib/current-user';
-import { getDb } from '@/lib/db';
+import { getCurrentUser } from '@/server/current-user';
+import { getDb } from '@/server/db';
 import { getCurrentMonth } from '@/lib/utils';
 
 function getMonthRange(month: string) {

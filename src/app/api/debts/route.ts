@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { getCurrentUser } from '@/lib/current-user';
-import { getDb } from '@/lib/db';
-import { createDebtWithOptionalSync } from '@/lib/debt-payments-sync';
+import { getCurrentUser } from '@/server/current-user';
+import { getDb } from '@/server/db';
+import { createDebtWithOptionalSync } from '@/features/debts/debt-payments-sync';
 import {
   buildDebtReminders,
   type DebtDirection,
@@ -11,9 +11,9 @@ import {
   type DebtScheduleInput,
   type DebtType,
   type InterestRatePeriod,
-} from '@/lib/debt-schedule';
-import { assertLedgerAccess, LedgerAccessError } from '@/lib/ledger-access';
-import { ensureUserLedgerAndAccount } from '@/lib/ledger-context';
+} from '@/features/debts/debt-schedule';
+import { assertLedgerAccess, LedgerAccessError } from '@/server/ledger-access';
+import { ensureUserLedgerAndAccount } from '@/server/ledger-context';
 import { getCurrentMonth, getVietnamToday } from '@/lib/utils';
 
 const optionalIsoDate = z

@@ -1,10 +1,10 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { getCurrentUser } from '@/lib/current-user';
-import { getDb } from '@/lib/db';
-import { assertLedgerAccess, LedgerAccessError } from '@/lib/ledger-access';
-import { sendMail } from '@/lib/mailer';
+import { getCurrentUser } from '@/server/current-user';
+import { getDb } from '@/server/db';
+import { assertLedgerAccess, LedgerAccessError } from '@/server/ledger-access';
+import { sendMail } from '@/server/mailer';
 
 const inviteSchema = z.object({
   email: z.string().trim().email('Email không hợp lệ').optional().or(z.literal('')),

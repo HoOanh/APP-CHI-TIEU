@@ -4,7 +4,7 @@ import {
   cleanTransactionDescription,
   findChatTransactionDate,
   parseSimpleChatTransaction,
-} from '../src/lib/chat-transaction-text.ts';
+} from '../src/features/chat/chat-transaction-text.ts';
 
 const today = '2026-11-18';
 

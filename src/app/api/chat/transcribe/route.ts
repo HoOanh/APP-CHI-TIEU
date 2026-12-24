@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getCurrentUser } from '@/lib/current-user';
-import { AiRateLimitError, transcribeAudio } from '@/lib/gemini';
+import { getCurrentUser } from '@/server/current-user';
+import { AiRateLimitError, transcribeAudio } from '@/features/ai/gemini';
 
 const MAX_AUDIO_BYTES = 10 * 1024 * 1024;
 

@@ -1,8 +1,8 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { ProfileModulesSettings } from '@/components/ProfileModulesSettings';
-import { SettingsShell } from '@/components/settings/SettingsShell';
+import { ProfileModulesSettings } from '@/features/settings/ProfileModulesSettings';
+import { SettingsShell } from '@/features/settings/SettingsShell';
 import type { EnabledModules, PersonaId } from '@/lib/modules';
 
 interface ProfileModulesResponse {

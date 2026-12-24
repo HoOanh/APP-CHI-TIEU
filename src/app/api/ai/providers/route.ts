@@ -1,14 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getDb } from '@/lib/db';
-import { getCurrentUser } from '@/lib/current-user';
-import { encryptSecret } from '@/lib/secrets';
+import { getDb } from '@/server/db';
+import { getCurrentUser } from '@/server/current-user';
+import { encryptSecret } from '@/server/secrets';
 import {
   getProviderPresets,
   getUserAiPreferences,
   getUserProviders,
   normalizeProviderUrl,
-} from '@/lib/ai-provider';
-import { DEFAULT_GEMINI_MODELS } from '@/lib/ai-defaults';
+} from '@/features/ai/ai-provider';
+import { DEFAULT_GEMINI_MODELS } from '@/features/ai/ai-defaults';
 
 export async function GET() {
   const user = await getCurrentUser();

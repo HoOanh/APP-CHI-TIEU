@@ -1,4 +1,4 @@
-import { ResetPasswordForm } from '@/components/ResetPasswordForm';
+import { ResetPasswordForm } from '@/features/auth/ResetPasswordForm';
 
 export default async function ResetPasswordPage({
   searchParams,

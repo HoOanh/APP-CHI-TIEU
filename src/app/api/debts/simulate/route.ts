@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { getCurrentUser } from '@/lib/current-user';
-import { getDb } from '@/lib/db';
-import { simulateDebtPayoff } from '@/lib/debt-simulator';
-import { ensureUserLedgerAndAccount } from '@/lib/ledger-context';
+import { getCurrentUser } from '@/server/current-user';
+import { getDb } from '@/server/db';
+import { simulateDebtPayoff } from '@/features/debts/debt-simulator';
+import { ensureUserLedgerAndAccount } from '@/server/ledger-context';
 import { getCurrentMonth } from '@/lib/utils';
 
 const simulateSchema = z.object({
