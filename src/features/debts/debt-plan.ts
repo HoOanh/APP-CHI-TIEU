@@ -11,7 +11,7 @@ export interface SavedDebtPlan {
   targetMonth: string;
 }
 
-/** `remaining` là số nợ đầu tháng này, để phần đã trả trong tháng không làm kế hoạch nhảy số. */
+/** `remaining` là số nợ đầu tháng này; trừ `paid` sẽ ra số nợ hiện tại. */
 export interface PlanDebt extends SimulationDebtInput {
   debtType: DebtType;
   remainingNow: number;
@@ -72,7 +72,7 @@ export function suggestBudgets(minimum: number, cashflow: MonthlyCashflow | null
   return options;
 }
 
-/** Kế hoạch tính từ đầu tháng này, nên tháng trước đó là mốc 0. */
+/** Tháng này lấy số đã trả thật, cộng phần còn thiếu; từ tháng sau mới tính theo mức trả. */
 export function runPlan(debts: PlanDebt[], month: string, monthlyBudget: number, strategy: PayoffStrategy, extraFirstMonth = 0): DebtSimulationOutput {
   return simulateDebtPayoff({ debts, monthlyBudget, strategy, startMonth: shiftMonth(month, -1), extraFirstMonth });
 }
@@ -154,12 +154,11 @@ export interface PlanProgress {
   isUnpayable: boolean;
 }
 
-export function getPlanProgress(plan: SavedDebtPlan, debts: PlanDebt[], month: string, paidThisMonth: number): PlanProgress {
+export function getPlanProgress(plan: SavedDebtPlan, debts: PlanDebt[], month: string): PlanProgress {
   const result = runPlan(debts, month, plan.monthlyBudget, plan.strategy);
   const index = (value: string) => Number(value.slice(0, 4)) * 12 + Number(value.slice(5, 7));
-  const planned = result.schedule[0]?.totalPaid ?? 0;
   return {
-    remainingThisMonth: Math.max(0, planned - paidThisMonth),
+    remainingThisMonth: buildMonthTasks(result, debts).reduce((sum, task) => sum + task.due, 0),
     currentTarget: result.debtFreeMonthLabel,
     monthsBehind: index(result.debtFreeMonthLabel) - index(plan.targetMonth),
     isUnpayable: Boolean(result.warning),

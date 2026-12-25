@@ -1,13 +1,14 @@
 'use client';
 
 import Image from 'next/image';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { signIn } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { BadgeCheck } from 'lucide-react';
+import { getLoginErrorMessage } from '@/features/auth/login-error';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -31,8 +32,15 @@ const loginSchema = z.object({
 
 type LoginFormValues = z.infer<typeof loginSchema>;
 
+const subscribeToNothing = () => () => {};
+
 export function LoginPage() {
   const router = useRouter();
+  const oauthError = useSyncExternalStore(
+    subscribeToNothing,
+    () => getLoginErrorMessage(new URLSearchParams(window.location.search)),
+    () => null,
+  );
   const rawRedirect = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('redirectTo') : null;
   const redirectTo = rawRedirect && rawRedirect.startsWith('/') && !rawRedirect.startsWith('//')
     ? rawRedirect
@@ -167,6 +175,12 @@ export function LoginPage() {
             <h2 className="mb-5 text-2xl font-semibold tracking-[-0.04em]">
               {isRegistering ? 'Tạo tài khoản' : 'Đăng nhập để tiếp tục'}
             </h2>
+
+            {oauthError ? (
+              <p role="alert" className="mb-5 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-sm leading-[22px] text-red-700">
+                {oauthError}
+              </p>
+            ) : null}
 
             <Tabs
               value={isRegistering ? 'register' : 'login'}

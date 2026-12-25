@@ -78,12 +78,40 @@ test('buildMonthTasks trừ phần đã trả trong tháng, splitPayment tách l
 
 test('getPlanProgress giữ nguyên khi trả trong tháng, báo trễ khi bỏ lỡ một tháng', () => {
   const debt: PlanDebt = { ...friend, dueMonth: undefined, remainingNow: 6_000_000 };
+  const paid = { interest: 0, installment: 0, principal: 1_000_000 };
   const plan = { monthlyBudget: 1_000_000, strategy: 'avalanche' as const, savedMonth: '2026-12', targetMonth: '2027-05' };
-  assert.deepEqual(getPlanProgress(plan, [debt], '2026-12', 0), { remainingThisMonth: 1_000_000, currentTarget: '2027-05', monthsBehind: 0, isUnpayable: false });
-  assert.equal(getPlanProgress(plan, [debt], '2026-12', 1_000_000).remainingThisMonth, 0);
-  assert.equal(getPlanProgress(plan, [{ ...debt, remaining: 5_000_000 }], '2027-01', 0).monthsBehind, 0);
-  assert.equal(getPlanProgress(plan, [debt], '2027-01', 0).monthsBehind, 1);
-  assert.equal(getPlanProgress(plan, [{ ...debt, remaining: 2_000_000 }], '2027-01', 0).monthsBehind, -3);
+  assert.deepEqual(getPlanProgress(plan, [debt], '2026-12'), { remainingThisMonth: 1_000_000, currentTarget: '2027-05', monthsBehind: 0, isUnpayable: false });
+  assert.deepEqual(getPlanProgress(plan, [{ ...debt, paid }], '2026-12'), { remainingThisMonth: 0, currentTarget: '2027-05', monthsBehind: 0, isUnpayable: false });
+  assert.equal(getPlanProgress(plan, [{ ...debt, paid: { ...paid, principal: 3_000_000 } }], '2026-12').monthsBehind, -2);
+  assert.equal(getPlanProgress(plan, [{ ...debt, remaining: 5_000_000 }], '2027-01').monthsBehind, 0);
+  assert.equal(getPlanProgress(plan, [debt], '2027-01').monthsBehind, 1);
+  assert.equal(getPlanProgress(plan, [{ ...debt, remaining: 2_000_000 }], '2027-01').monthsBehind, -3);
+});
+
+test('khoản đã trả trong tháng không bị tính lại, tháng sau đi tiếp từ số nợ thật', () => {
+  const paidOff: PlanDebt = { ...base, id: 'wife', name: 'Vợ', debtType: 'standard', remaining: 2_000_000, interestRateAnnual: 0, dueMonth: '2026-12', paid: { interest: 0, installment: 0, principal: 2_000_000 } };
+  const wallet: PlanDebt = { ...base, id: 'momo', name: 'Momo', debtType: 'credit', remaining: 10_000_000, interestRateAnnual: 36, paid: { interest: 0, installment: 0, principal: 10_000_000 } };
+  const credit: PlanDebt = { ...card, remainingNow: 20_000_000, paid: { interest: 400_000, installment: 0, principal: 0 } };
+  const debts = [paidOff, wallet, credit];
+  const plan = runPlan(debts, '2026-12', 7_000_000, 'avalanche');
+  assert.deepEqual(plan.schedule[0].payments, { wife: 2_000_000, momo: 10_000_000, card: 400_000 });
+  assert.equal(plan.schedule[0].remainingTotal, 20_000_000);
+  assert.deepEqual(plan.schedule[1].payments, { card: 7_000_000 });
+  assert.deepEqual(plan.perDebtPayoff.map((item) => [item.id, item.payoffMonthLabel, item.monthsLate]), [['wife', '2026-12', 0], ['momo', '2026-12', 0], ['card', '2027-03', 0]]);
+  assert.equal(plan.totalPrincipalPaid, 20_000_000);
+  assert.equal(buildMonthTasks(plan, debts).every((task) => task.due === 0), true);
+});
+
+test('trả gốc nhiều một khoản không làm mất tiền lãi và khoản đến hạn chưa trả', () => {
+  const extra: PlanDebt = { ...base, id: 'extra', name: 'Trả dư', debtType: 'standard', remaining: 9_000_000, interestRateAnnual: 0, paid: { interest: 0, installment: 0, principal: 8_000_000 } };
+  const dueNow: PlanDebt = { ...friend, id: 'due', remaining: 1_500_000, dueMonth: '2026-12' };
+  const plan = runPlan([extra, card, dueNow], '2026-12', 5_000_000, 'avalanche');
+  assert.deepEqual(plan.schedule[0].payments, { extra: 8_000_000, card: 400_000, due: 1_500_000 });
+});
+
+test('mức tối thiểu chia phần còn lại cho các tháng sau khi tháng này đã trả', () => {
+  const debt: PlanDebt = { ...friend, remaining: 6_000_000, dueMonth: '2027-02', paid: { interest: 0, installment: 0, principal: 2_000_000 } };
+  assert.equal(runPlan([debt], '2026-12', 9_000_000, 'avalanche').minMonthlyRequired, 2_000_000);
 });
 
 test('parseSavedPlan bỏ dữ liệu hỏng', () => {

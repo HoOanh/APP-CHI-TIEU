@@ -1,5 +1,19 @@
 # Changelog
 
+## v1.6.2 (2026-12-25)
+
+### Cải tiến
+
+- **Lộ trình trả nợ** hiện mỗi khoản một thanh theo tháng, cho biết lúc nào dồn tiền cho khoản nào và khi nào xong.
+- **Việc của tháng:** trả đủ tháng này thì thấy luôn tháng sau cần chuẩn bị bao nhiêu, trả ai và ngày nào.
+- Trang kế hoạch trả nợ cân đối dù có một hay vài chục khoản nợ.
+
+### Sửa lỗi
+
+- Kế hoạch trả nợ tính theo số đã trả thật trong tháng. Khoản đã trả xong không còn bị tính sang tháng sau hay báo trễ hạn.
+- Khoản tín dụng đã trả hết không còn báo "Chưa đặt lãi suất".
+- Đăng nhập Google không thành công thì trang đăng nhập nói rõ lý do, thay cho trang "Server error".
+
 ## v1.6.1 (2026-12-25)
 
 ### Cải tiến

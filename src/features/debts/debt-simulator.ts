@@ -9,6 +9,8 @@ export interface SimulationDebtInput {
   interestRatePeriod?: 'monthly' | 'yearly';
   debtType?: 'standard' | 'credit' | 'installment';
   minMonthlyPayment?: number;
+  /** Đã trả thật trong tháng đầu. `remaining` là số nợ trước các lần trả này. */
+  paid?: { interest: number; installment: number; principal: number };
   /** Tháng phải trả xong (YYYY-MM). Kế hoạch dành đủ tiền mỗi tháng để kịp hạn. */
   dueMonth?: string;
 }
@@ -53,11 +55,12 @@ export interface DebtSimulationOutput {
   minMonthlyRequired: number;
   monthsRequired: number;
   debtFreeMonthLabel: string;
+  /** Gốc và lãi còn phải trả, không gồm phần đã trả thật. */
   totalPrincipalPaid: number;
   totalInterestPaid: number;
   perDebtPayoff: DebtPayoffResultItem[];
   schedule: PayoffScheduleRow[];
-  /** Tháng đầu của kế hoạch trả khoản nào bao nhiêu. */
+  /** Tháng đầu trả khoản nào bao nhiêu, gồm cả phần đã trả thật. */
   firstMonth: PayoffAllocation[];
   warning?: string;
   advisory?: string;
@@ -103,9 +106,11 @@ export function simulateDebtPayoff(input: {
     .map((d) => ({
       id: d.id,
       name: d.name,
+      paidInterest: d.paid?.interest ?? 0,
+      paidTotal: (d.paid?.interest ?? 0) + (d.paid?.installment ?? 0) + (d.paid?.principal ?? 0),
       debtType: d.debtType ?? 'standard',
       initialRemaining: d.remaining,
-      balance: d.remaining,
+      balance: Math.max(0, d.remaining - (d.paid?.installment ?? 0) - (d.paid?.principal ?? 0)),
       rate: Math.max(0, d.interestRateAnnual),
       interestRateRaw: Math.max(0, d.interestRateRaw ?? d.interestRateAnnual),
       interestRatePeriod: d.interestRatePeriod ?? 'yearly',
@@ -145,9 +150,12 @@ export function simulateDebtPayoff(input: {
   const minMonthlyRequired = Math.round(
     activeDebts.reduce((sum, d) => {
       const interest = (d.balance * d.rate) / 100 / 12;
-      return sum + Math.max(interest, requiredPayment(d, d.balance + interest, 1));
+      // Khoản đã trả trong tháng này thì phần còn lại chia cho các tháng sau.
+      const fromMonth = d.paidTotal > 0 && d.dueIndex !== null && d.dueIndex > 1 ? 2 : 1;
+      return sum + Math.max(interest, requiredPayment(d, d.balance + interest, fromMonth));
     }, 0),
   );
+  const alreadyPaid = activeDebts.reduce((sum, d) => sum + d.paidTotal, 0);
 
   if (input.monthlyBudget <= firstMonthInterest) {
     return {
@@ -170,26 +178,50 @@ export function simulateDebtPayoff(input: {
   let month = 0;
   let payoffSeq = 0;
 
-  while (month < MAX_MONTHS && activeDebts.some((d) => d.balance > 0.5)) {
+  while (month < MAX_MONTHS && (month === 0 || activeDebts.some((d) => d.balance > 0.5))) {
     month += 1;
     const monthLabel = addMonthsLabel(input.startMonth, month);
     let monthInterest = 0;
     const monthInterestById = new Map<string, number>();
     const paidThisMonthById = new Map<string, number>();
+    const isFirstMonth = month === 1;
 
     for (const d of activeDebts) {
-      if (d.balance <= 0) continue;
-      const interest = (d.balance * d.rate) / 100 / 12;
+      if (isFirstMonth && d.paidTotal > 0) paidThisMonthById.set(d.id, d.paidTotal);
+      if (d.balance <= 0) {
+        if (isFirstMonth) {
+          d.payoffMonthIndex = month;
+          d.payoffMonthLabel = monthLabel;
+          payoffSeq += 1;
+          d.payoffOrder = payoffSeq;
+        }
+        continue;
+      }
+      const accrued = (d.balance * d.rate) / 100 / 12;
+      // Lãi app tính chỉ là ước lượng; đã trả gần đủ thì coi như xong lãi tháng này.
+      const interest = !isFirstMonth ? accrued : d.paidInterest >= accrued * 0.8 ? 0 : accrued - d.paidInterest;
       d.balance += interest;
       d.interestPaid += interest;
       monthInterest += interest;
       monthInterestById.set(d.id, interest);
     }
 
-    const requiredById = new Map(activeDebts.map((d) => [d.id, requiredPayment(d, d.balance, month)]));
+    const requiredById = new Map(activeDebts.map((d) => [d.id, requiredPayment(d, d.balance + (isFirstMonth ? d.paidTotal : 0), month)]));
 
-    let available = input.monthlyBudget + (month === 1 ? Math.max(0, input.extraFirstMonth ?? 0) : 0);
+    let available = input.monthlyBudget;
     let paidThisMonth = 0;
+    if (isFirstMonth) {
+      // Trả gốc nhiều hơn mức không làm mất phần bắt buộc còn thiếu: lãi, kỳ trả góp, khoản đến hạn trong tháng.
+      const unmet = activeDebts.reduce((sum, d) => {
+        const required = d.dueIndex === month || d.debtType === 'installment'
+          ? Math.min(d.balance, Math.max(0, (requiredById.get(d.id) ?? 0) - d.paidTotal))
+          : 0;
+        return sum + Math.max(monthInterestById.get(d.id) ?? 0, required);
+      }, 0);
+      const left = Math.max(0, input.monthlyBudget - alreadyPaid);
+      available = (alreadyPaid > 0 && unmet <= input.monthlyBudget ? Math.max(left, unmet) : left) + Math.max(0, input.extraFirstMonth ?? 0);
+      paidThisMonth = alreadyPaid;
+    }
     const ordered = sortDebtsForStrategy(
       activeDebts.filter((d) => d.balance > 0),
       input.strategy,
@@ -250,11 +282,11 @@ export function simulateDebtPayoff(input: {
       ),
     });
     if (month === 1) {
-      firstMonth = ordered.map((d) => ({
+      firstMonth = activeDebts.map((d) => ({
         id: d.id,
         name: d.name,
         amount: Math.round(paidThisMonthById.get(d.id) ?? 0),
-        interest: Math.round(Math.min(paidThisMonthById.get(d.id) ?? 0, monthInterestById.get(d.id) ?? 0)),
+        interest: Math.round(Math.min(paidThisMonthById.get(d.id) ?? 0, d.paidInterest + (monthInterestById.get(d.id) ?? 0))),
         remainingAfter: Math.round(d.balance),
       }));
     }

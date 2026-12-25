@@ -20,10 +20,33 @@ export interface AppVersionPayload {
   changelog: ReleaseNoteEntry[];
 }
 
-export const APP_VERSION = process.env.NEXT_PUBLIC_APP_VERSION || '1.6.1';
+export const APP_VERSION = process.env.NEXT_PUBLIC_APP_VERSION || '1.6.2';
 export const APP_BUILD_ID = process.env.NEXT_PUBLIC_BUILD_ID || APP_VERSION;
 
 export const APP_CHANGELOG: ReleaseNoteEntry[] = [
+  {
+    version: '1.6.2',
+    date: '2026-12-25',
+    title: 'Kế hoạch trả nợ tính đúng số đã trả',
+    highlights: [
+      {
+        type: 'fix',
+        text: 'Kế hoạch trả nợ tính theo số đã trả thật trong tháng. Khoản đã trả xong không còn bị tính sang tháng sau hay báo trễ hạn.',
+      },
+      {
+        type: 'improvement',
+        text: 'Lộ trình trả nợ hiện mỗi khoản một thanh theo tháng, cho biết lúc nào dồn tiền cho khoản nào và khi nào xong.',
+      },
+      {
+        type: 'improvement',
+        text: 'Trả đủ tháng này thì thấy luôn tháng sau cần chuẩn bị bao nhiêu, trả ai và ngày nào.',
+      },
+      {
+        type: 'fix',
+        text: 'Đăng nhập Google không thành công thì trang đăng nhập nói rõ lý do.',
+      },
+    ],
+  },
   {
     version: '1.6.1',
     date: '2026-12-25',

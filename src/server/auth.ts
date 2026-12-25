@@ -1,6 +1,7 @@
 import NextAuth from 'next-auth';
 import Credentials from 'next-auth/providers/credentials';
 import Google from 'next-auth/providers/google';
+import { getAuthErrorReason, recordAuthError } from '@/server/auth-error';
 
 const googleConfigured = Boolean(
   process.env.GOOGLE_CLIENT_ID &&
@@ -56,7 +57,13 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         })]
       : []),
   ],
-  pages: { signIn: '/login' },
+  pages: { signIn: '/login', error: '/login' },
+  logger: {
+    error(error) {
+      recordAuthError(error);
+      console.error(`[auth] ${getAuthErrorReason(error)}`, error);
+    },
+  },
   callbacks: {
     async jwt({ token, user }) {
       if (user) {

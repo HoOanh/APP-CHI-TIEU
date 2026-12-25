@@ -54,7 +54,7 @@ function DebtLane({ receivable }: { receivable: number }) {
     return <Lane href="/debts" title="Công nợ" visual={<Ring percent={data ? 100 : 0} color={BLUE}>{data ? '0đ' : ''}</Ring>} main={data ? 'Không nợ ai' : 'Đang tải'} note={lent ?? 'Không có khoản nào phải trả'} />;
   }
   const paidPercent = total > 0 ? Math.floor(((total - owed) / total) * 100) : 0;
-  const progress = data.saved ? getPlanProgress(data.saved, data.debts, data.month, data.paidThisMonth) : null;
+  const progress = data.saved ? getPlanProgress(data.saved, data.debts, data.month) : null;
   const note = !progress ? 'Chưa có kế hoạch trả'
     : progress.isUnpayable ? 'Kế hoạch không còn đủ, cần lập lại'
       : progress.remainingThisMonth > 0 ? `Tháng này còn phải trả ${formatCompactCurrency(progress.remainingThisMonth)}`

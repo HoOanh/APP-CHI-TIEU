@@ -32,7 +32,7 @@ export function DebtPlanCard() {
 }
 
 function PlanProgressView({ data, plan }: { data: DebtPlanResponse; plan: SavedDebtPlan }) {
-  const progress = getPlanProgress(plan, data.debts, data.month, data.paidThisMonth);
+  const progress = getPlanProgress(plan, data.debts, data.month);
   const { monthsBehind, remainingThisMonth } = progress;
 
   return (

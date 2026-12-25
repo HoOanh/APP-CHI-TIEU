@@ -1,10 +1,10 @@
 import Link from 'next/link';
-import { ArrowDownLeft, CheckCircle2, CreditCard, Edit, Eye, HandCoins, Layers, Trash2, type LucideIcon } from 'lucide-react';
+import { CheckCircle2, Edit, Eye, Trash2 } from 'lucide-react';
 import { Meter } from '@/components/shared/SectionCard';
 import { Button, buttonVariants } from '@/components/ui/button';
+import { debtKind } from '@/features/debts/debt-kind';
 import { diffCalendarDays, estimateMonthlyInterest } from '@/features/debts/debt-schedule';
 import type { DebtRow, QuickPayInput } from '@/features/debts/types';
-import { NOTE_COLORS } from '@/lib/money-colors';
 import { cn, formatCurrency, formatDate, getPercentage } from '@/lib/utils';
 
 interface DebtTableProps {
@@ -15,15 +15,6 @@ interface DebtTableProps {
   onPay: (input: QuickPayInput) => void;
   onEdit: (debt: DebtRow) => void;
   onDelete: (debt: DebtRow) => void;
-}
-
-const [BLUE, GOLD, , GREEN, BRICK] = NOTE_COLORS;
-
-function debtKind(debt: DebtRow): { label: string; icon: LucideIcon; color: string } {
-  if (debt.direction === 'receivable') return { label: 'Cho vay', icon: ArrowDownLeft, color: GREEN };
-  if (debt.debt_type === 'credit') return { label: 'Tín dụng', icon: CreditCard, color: GOLD };
-  if (debt.debt_type === 'installment') return { label: 'Trả góp', icon: Layers, color: BLUE };
-  return { label: 'Đi vay', icon: HandCoins, color: BRICK };
 }
 
 interface PeriodInfo {
@@ -38,6 +29,9 @@ function periodInfo(debt: DebtRow, remaining: number, today: string, currentMont
   const rate = debt.interest_rate > 0
     ? `${String(debt.interest_rate).replace('.', ',')}%/${debt.interest_rate_period === 'monthly' ? 'tháng' : 'năm'}`
     : '';
+  if (debt.status === 'completed') {
+    return { main: 'Đã trả hết', sub: `Tổng ${formatCurrency(debt.total_amount)}`, tone: 'muted', pay: null };
+  }
   const base = { debtId: debt.id, debtName: debt.name, periodMonth: currentMonth, accountId: debt.account_id };
 
   if (debt.debt_type === 'credit') {
@@ -72,11 +66,11 @@ function periodInfo(debt: DebtRow, remaining: number, today: string, currentMont
 
   if (!debt.due_date) return { main: 'Không thời hạn', sub: rate ? `Lãi ${rate}` : '', tone: 'muted', pay: null };
   const days = diffCalendarDays(debt.due_date, today) ?? 0;
-  const late = debt.status === 'active' && days < 0;
+  const late = days < 0;
   const countdown = late ? `Quá hạn ${-days} ngày` : days === 0 ? 'Hôm nay' : `Còn ${days} ngày`;
   return {
     main: `Hạn ${formatDate(debt.due_date)}`,
-    sub: [debt.status === 'active' ? countdown : '', rate ? `lãi ${rate}` : ''].filter(Boolean).join(', '),
+    sub: [countdown, rate ? `lãi ${rate}` : ''].filter(Boolean).join(', '),
     tone: late ? 'late' : 'normal',
     pay: null,
   };
@@ -108,7 +102,7 @@ export function DebtTable({ debts, today, currentMonth, payingKey, onPay, onEdit
             const paid = Number(debt.paid_amount) || 0;
             const remaining = Math.max(0, debt.total_amount - paid);
             const percent = Math.round(getPercentage(paid, debt.total_amount));
-            const { label, icon: Icon, color } = debtKind(debt);
+            const { label, icon: Icon, color } = debtKind(debt.debt_type, debt.direction);
             const period = periodInfo(debt, remaining, today, currentMonth);
             const places = [debt.creditor, debt.account_name].filter((part) => part && part !== debt.name);
 
