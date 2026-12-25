@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { HERO_SURFACE, HeroWatermark } from '@/components/shared/HeroSurface';
 import { percentChange, splitHundredNote } from '@/features/stats/stats-metrics';
 import type { StatsResponse } from '@/features/stats/types';
+import { debtPaidNote } from '@/lib/debt-paid-note';
 import { cn, formatCurrency } from '@/lib/utils';
 
 function changeText(current: number, previous: number, label: string): string | null {
@@ -16,6 +17,7 @@ export function StatsHero({ data, periodLabel }: { data: StatsResponse; periodLa
   const saved = income - expense;
   const months = data.averageMonthlyExpense > 0 && data.liquidBalance > 0 ? data.liquidBalance / data.averageMonthlyExpense : null;
   const segments = splitHundredNote(data.categories, income, expense);
+  const debtNote = debtPaidNote(data.summary, previous);
   const comparison = previous ? changeText(expense, previous.expense, previous.label) : null;
 
   return (
@@ -25,6 +27,7 @@ export function StatsHero({ data, periodLabel }: { data: StatsResponse; periodLa
         <h2 className="text-sm font-medium">Đã chi {periodLabel}</h2>
         <p className="mt-1.5 text-[clamp(1.75rem,9vw,2.5rem)] font-semibold leading-[1.15] tracking-[-0.04em]">{formatCurrency(expense)}</p>
         <p className="mt-1 text-[13px] font-medium leading-5">{comparison ?? `${data.summary.count} giao dịch`}</p>
+        {debtNote ? <p className="text-[13px] leading-5">{debtNote}</p> : null}
       </div>
 
       <div className="relative mt-4 flex flex-1 flex-col justify-center rounded-[18px] bg-white p-4 text-slate-900">

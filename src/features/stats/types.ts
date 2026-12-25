@@ -24,9 +24,11 @@ export interface StatsResponse {
   summary: {
     income: number;
     expense: number;
+    /** Phần trả nợ đã nằm trong `expense`. */
+    debtPaid: number;
     count: number;
     /** null khi kỳ này không có kỳ trước để so. */
-    previous: { income: number; expense: number; label: string } | null;
+    previous: { income: number; expense: number; debtPaid: number; label: string } | null;
   };
   liquidBalance: number;
   /** Chi trung bình của tối đa 3 tháng trọn gần nhất; 0 nếu chưa có tháng nào. */

@@ -14,23 +14,18 @@ import {
   Edit,
   Layers,
   MessageSquare,
-  MoreVertical,
   Plus,
   Trash2,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import { Progress } from '@/components/ui/progress';
 import { Skeleton } from '@/components/ui/skeleton';
 import { DebtDeleteDialog } from '@/features/debts/DebtDeleteDialog';
 import { DebtPlanCard } from '@/features/debts/DebtPlanCard';
+import { DebtTable } from '@/features/debts/DebtTable';
+import type { DebtRow, QuickPayInput } from '@/features/debts/types';
 import { DebtFormDialog, type DebtAccountOption, type DebtEditableItem } from '@/features/debts/DebtFormDialog';
 import { useToast } from '@/hooks/useToast';
 import {
@@ -39,7 +34,6 @@ import {
   type DebtDirection,
   type DebtReminderItem,
   type DebtType,
-  type InterestRatePeriod,
 } from '@/features/debts/debt-schedule';
 import { notifyTransactionsChanged, onTransactionsChanged } from '@/lib/transaction-events';
 import {
@@ -50,33 +44,6 @@ import {
   getPercentage,
   getVietnamToday,
 } from '@/lib/utils';
-
-interface DebtRow {
-  id: number | string;
-  direction?: DebtDirection;
-  debt_type?: DebtType;
-  account_id?: number | null;
-  account_name?: string | null;
-  name: string;
-  creditor: string;
-  total_amount: number;
-  paid_amount: number;
-  interest_rate: number;
-  interest_rate_period?: InterestRatePeriod;
-  statement_day?: number;
-  payment_due_day?: number;
-  installment_months?: number;
-  installment_amount?: number;
-  remind_days_before?: number;
-  interest_paid_total?: number;
-  installments_paid_count?: number;
-  current_month_interest_paid?: number;
-  current_month_installment_paid?: number;
-  start_date?: string;
-  due_date: string;
-  note?: string;
-  status: 'active' | 'completed';
-}
 
 interface DebtsMetaResponse {
   debts: DebtRow[];
@@ -201,15 +168,7 @@ export function DebtsWorkspace({ embedded = false }: { embedded?: boolean }) {
     setIsFormOpen(true);
   };
 
-  const handleQuickMonthlyConfirm = async (input: {
-    debtId: string | number;
-    debtName: string;
-    kind: 'interest' | 'installment';
-    amount: number;
-    periodMonth: string;
-    accountId?: number | null;
-    installmentIndex?: number;
-  }) => {
+  const handleQuickMonthlyConfirm = async (input: QuickPayInput) => {
     if (input.amount <= 0) {
       showToast('Vui lòng vào chi tiết khoản nợ để nhập số tiền thanh toán', 'warning');
       return;
@@ -383,13 +342,13 @@ export function DebtsWorkspace({ embedded = false }: { embedded?: boolean }) {
       ) : null}
 
       {/* Unified Filter Bar */}
-      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-        <div className="grid grid-cols-2 rounded-xl border border-slate-200 bg-white p-1 sm:inline-flex">
+      <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
+        <div className="grid grid-cols-2 rounded-xl border border-slate-200 bg-white p-1 sm:inline-flex sm:self-start">
           <button
             type="button"
             onClick={() => setDirectionFilter('payable')}
             className={cn(
-              'flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition sm:text-sm',
+              'flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 text-xs font-semibold transition sm:text-sm',
               directionFilter === 'payable' ? 'bg-rose-50 text-rose-700' : 'text-slate-600 hover:text-slate-900',
             )}
           >
@@ -402,7 +361,7 @@ export function DebtsWorkspace({ embedded = false }: { embedded?: boolean }) {
               if (statusFilter === 'recurring_plans') setStatusFilter('active');
             }}
             className={cn(
-              'flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition sm:text-sm',
+              'flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 text-xs font-semibold transition sm:text-sm',
               directionFilter === 'receivable' ? 'bg-emerald-50 text-emerald-700' : 'text-slate-600 hover:text-slate-900',
             )}
           >
@@ -476,9 +435,8 @@ export function DebtsWorkspace({ embedded = false }: { embedded?: boolean }) {
           </div>
         </div>
       ) : (
-        <>
-          {/* Mobile Cards (< 768px) */}
-          <div className="grid min-w-0 gap-3.5 md:hidden">
+        <div className="@container min-w-0">
+          <div className="grid min-w-0 gap-3.5 @[600px]:grid-cols-2 @[720px]:hidden">
             {filteredDebts.map((debt) => {
               const paid = Number(debt.paid_amount) || 0;
               const remaining = Math.max(0, debt.total_amount - paid);
@@ -534,27 +492,28 @@ export function DebtsWorkspace({ embedded = false }: { embedded?: boolean }) {
                           {debt.account_name ? ` · ${debt.account_name}` : ''}
                         </p>
                       </Link>
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button variant="ghost" size="icon-sm" aria-label={`Thao tác ${debt.name}`} className="-mr-1 text-slate-400">
-                            <MoreVertical className="size-4" />
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" className="rounded-xl">
-                          <DropdownMenuItem asChild className="cursor-pointer rounded-lg">
-                            <Link href={`/debts/${debt.id}`}>Xem chi tiết</Link>
-                          </DropdownMenuItem>
-                          <DropdownMenuItem onClick={() => openEdit(debt)} className="cursor-pointer rounded-lg">
-                            <Edit className="mr-2 size-3.5" /> Chỉnh sửa
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            onClick={() => setDeletingDebt({ id: debt.id, name: debt.name })}
-                            className="cursor-pointer rounded-lg text-rose-600 focus:bg-rose-50 focus:text-rose-700"
-                          >
-                            <Trash2 className="mr-2 size-3.5" /> Xóa công nợ
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
+                      <div className="-mr-2 -mt-1 flex shrink-0 items-center">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          aria-label={`Sửa ${debt.name}`}
+                          onClick={() => openEdit(debt)}
+                          className="size-10 text-slate-500"
+                        >
+                          <Edit className="size-4" />
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          aria-label={`Xóa ${debt.name}`}
+                          onClick={() => setDeletingDebt({ id: debt.id, name: debt.name })}
+                          className="size-10 text-slate-500 hover:bg-rose-50 hover:text-rose-600"
+                        >
+                          <Trash2 className="size-4" />
+                        </Button>
+                      </div>
                     </div>
 
                     <div className="mt-3 space-y-1.5">
@@ -660,212 +619,16 @@ export function DebtsWorkspace({ embedded = false }: { embedded?: boolean }) {
             })}
           </div>
 
-          {/* Desktop & Tablet Data Table (>= 768px) */}
-          <section className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs md:block">
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[760px] text-left text-sm">
-                <thead className="border-b border-slate-200/80 bg-slate-50/90 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                  <tr>
-                    <th className="px-5 py-3">Khoản công nợ</th>
-                    <th className="px-4 py-3">Tiến độ gốc</th>
-                    <th className="px-4 py-3">Lãi suất &amp; Chu kỳ</th>
-                    <th className="px-4 py-3 text-right">Còn lại</th>
-                    <th className="w-36 px-4 py-3 text-right">Thao tác</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {filteredDebts.map((debt) => {
-                    const paid = Number(debt.paid_amount) || 0;
-                    const remaining = Math.max(0, debt.total_amount - paid);
-                    const pct = Math.round(getPercentage(paid, debt.total_amount));
-                    const debtType: DebtType = debt.debt_type ?? 'standard';
-                    const isCredit = debtType === 'credit';
-                    const isInstallment = debtType === 'installment';
-                    const daysRemaining = debt.due_date ? diffCalendarDays(debt.due_date, today) : null;
-                    const overdue = debt.status === 'active' && daysRemaining !== null && daysRemaining < 0;
-                    const monthlyInterestEst = isCredit
-                      ? estimateMonthlyInterest(remaining, debt.interest_rate, debt.interest_rate_period ?? 'monthly')
-                      : 0;
-                    const isInterestPaid = (Number(debt.current_month_interest_paid) || 0) > 0;
-                    const isInstallmentPaid = (Number(debt.current_month_installment_paid) || 0) > 0;
-                    const monthlyInstallmentAmt = debt.installment_amount && debt.installment_amount > 0
-                      ? debt.installment_amount
-                      : debt.installment_months && debt.installment_months > 0
-                        ? Math.round(debt.total_amount / debt.installment_months)
-                        : 0;
-
-                    return (
-                      <tr key={debt.id} className="group transition-colors hover:bg-slate-50/80">
-                        <td className="px-5 py-3.5 align-middle">
-                          <div className="flex items-start gap-2.5">
-                            <span className="mt-0.5 shrink-0">
-                              <DebtTypeBadge debtType={debtType} direction={debt.direction ?? 'payable'} />
-                            </span>
-                            <div className="min-w-0">
-                              <Link
-                                href={`/debts/${debt.id}`}
-                                title={debt.name}
-                                className="block max-w-[260px] truncate font-semibold text-slate-900 hover:text-emerald-700"
-                              >
-                                {debt.name}
-                              </Link>
-                              <p className="mt-0.5 truncate text-xs text-slate-500">
-                                {debt.creditor}
-                                {debt.account_name ? ` · ${debt.account_name}` : ''}
-                              </p>
-                            </div>
-                          </div>
-                        </td>
-                        <td className="min-w-44 px-4 py-3.5 align-middle">
-                          <div className="flex items-center gap-2.5">
-                            <Progress
-                              value={pct}
-                              className="h-2 flex-1"
-                              indicatorColor={debt.status === 'active' ? 'bg-[#00bc7c]' : 'bg-slate-400'}
-                            />
-                            <span className="w-9 text-right text-xs font-medium tabular-nums text-slate-500">{pct}%</span>
-                          </div>
-                          <p className="mt-1 text-xs tabular-nums text-slate-500">
-                            {formatCurrency(paid)} / {formatCurrency(debt.total_amount)}
-                          </p>
-                        </td>
-                        <td className="px-4 py-3.5 align-middle text-xs">
-                          {isCredit ? (
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <div>
-                                <p className="font-medium text-slate-800">
-                                  {debt.interest_rate > 0
-                                    ? `${debt.interest_rate}%/${debt.interest_rate_period === 'monthly' ? 'tháng' : 'năm'}`
-                                    : 'Tín dụng'}
-                                  {monthlyInterestEst > 0 ? ` · ~${formatCurrency(monthlyInterestEst)}/th` : ''}
-                                </p>
-                                <p className="mt-0.5 text-[11px] text-slate-500">
-                                  {debt.statement_day ? `SK ngày ${debt.statement_day}` : 'Chưa đặt SK'}
-                                  {debt.payment_due_day ? ` · Hạn ${debt.payment_due_day}` : ''}
-                                </p>
-                              </div>
-                              {debt.status === 'active' ? (
-                                isInterestPaid ? (
-                                  <span className="inline-flex items-center gap-1 rounded-md bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
-                                    <CheckCircle2 className="size-3" /> Đã trả lãi
-                                  </span>
-                                ) : (
-                                  <Button
-                                    type="button"
-                                    size="sm"
-                                    disabled={quickPayingId === `${debt.id}-interest`}
-                                    onClick={() => void handleQuickMonthlyConfirm({
-                                      debtId: debt.id,
-                                      debtName: debt.name,
-                                      kind: 'interest',
-                                      amount: monthlyInterestEst,
-                                      periodMonth: currentMonth,
-                                      accountId: debt.account_id,
-                                    })}
-                                    className="h-7 rounded-lg bg-amber-600 px-2.5 text-[11px] font-semibold text-white hover:bg-amber-700"
-                                  >
-                                    Trả lãi
-                                  </Button>
-                                )
-                              ) : null}
-                            </div>
-                          ) : isInstallment ? (
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <div>
-                                <p className="font-medium text-slate-800">
-                                  Kỳ {Math.min((Number(debt.installments_paid_count) || 0) + (isInstallmentPaid ? 0 : 1), debt.installment_months || 1)}/{debt.installment_months || '?'}
-                                  {monthlyInstallmentAmt > 0 ? ` · ${formatCurrency(monthlyInstallmentAmt)}/th` : ''}
-                                </p>
-                                <p className="mt-0.5 text-[11px] text-slate-500">
-                                  {debt.payment_due_day ? `Đóng ngày ${debt.payment_due_day} hàng tháng` : 'Trả góp hàng tháng'}
-                                </p>
-                              </div>
-                              {debt.status === 'active' ? (
-                                isInstallmentPaid ? (
-                                  <span className="inline-flex items-center gap-1 rounded-md bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
-                                    <CheckCircle2 className="size-3" /> Đã đóng {currentMonth.slice(5)}
-                                  </span>
-                                ) : (
-                                  <Button
-                                    type="button"
-                                    size="sm"
-                                    disabled={quickPayingId === `${debt.id}-installment`}
-                                    onClick={() => void handleQuickMonthlyConfirm({
-                                      debtId: debt.id,
-                                      debtName: debt.name,
-                                      kind: 'installment',
-                                      amount: monthlyInstallmentAmt,
-                                      periodMonth: currentMonth,
-                                      accountId: debt.account_id,
-                                      installmentIndex: (Number(debt.installments_paid_count) || 0) + 1,
-                                    })}
-                                    className="h-7 rounded-lg bg-sky-600 px-2.5 text-[11px] font-semibold text-white hover:bg-sky-700"
-                                  >
-                                    Đã trả kỳ
-                                  </Button>
-                                )
-                              ) : null}
-                            </div>
-                          ) : (
-                            <div>
-                              {debt.due_date ? (
-                                <p className={cn('font-medium', overdue ? 'text-rose-700' : 'text-slate-700')}>
-                                  {formatDate(debt.due_date)}
-                                  {daysRemaining !== null && debt.status === 'active' ? (
-                                    <span className={cn('ml-1.5 text-[11px]', overdue ? 'font-semibold text-rose-600' : 'text-slate-500')}>
-                                      ({overdue ? `Quá hạn ${Math.abs(daysRemaining)}n` : `Còn ${daysRemaining}n`})
-                                    </span>
-                                  ) : null}
-                                </p>
-                              ) : (
-                                <span className="text-slate-400">Không thời hạn</span>
-                              )}
-                              {debt.interest_rate > 0 ? (
-                                <p className="mt-0.5 text-[11px] text-amber-700">
-                                  Lãi {debt.interest_rate}%/{debt.interest_rate_period === 'monthly' ? 'tháng' : 'năm'}
-                                </p>
-                              ) : null}
-                            </div>
-                          )}
-                        </td>
-                        <td className="whitespace-nowrap px-4 py-3.5 text-right align-middle font-bold tabular-nums text-slate-900">
-                          {formatCurrency(remaining)}
-                        </td>
-                        <td className="px-4 py-3.5 text-right align-middle">
-                          <div className="inline-flex items-center gap-1">
-                            <Link href={`/debts/${debt.id}`} className="rounded-lg px-2 py-1 text-xs font-semibold text-emerald-700 hover:bg-emerald-50">
-                              Chi tiết
-                            </Link>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon-sm"
-                              aria-label={`Sửa ${debt.name}`}
-                              onClick={() => openEdit(debt)}
-                              className="text-slate-400 hover:text-slate-700"
-                            >
-                              <Edit className="size-3.5" />
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon-sm"
-                              aria-label={`Xóa ${debt.name}`}
-                              onClick={() => setDeletingDebt({ id: debt.id, name: debt.name })}
-                              className="text-slate-400 hover:text-rose-600"
-                            >
-                              <Trash2 className="size-3.5" />
-                            </Button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </section>
-        </>
+          <DebtTable
+            debts={filteredDebts}
+            today={today}
+            currentMonth={currentMonth}
+            payingKey={quickPayingId}
+            onPay={(input) => void handleQuickMonthlyConfirm(input)}
+            onEdit={openEdit}
+            onDelete={(debt) => setDeletingDebt({ id: debt.id, name: debt.name })}
+          />
+        </div>
       )}
 
       <DebtFormDialog

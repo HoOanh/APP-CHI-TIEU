@@ -8,11 +8,8 @@ import {
   ArrowLeft,
   CalendarClock,
   CheckCircle2,
-  Clock,
   CreditCard,
   Edit,
-  FileText,
-  History,
   Info,
   Layers,
   MessageSquare,
@@ -25,6 +22,8 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm, useWatch } from 'react-hook-form';
 import { MonthPicker } from '@/components/shared/MonthPicker';
 import { DebtDeleteDialog } from '@/features/debts/DebtDeleteDialog';
+import { PaymentHistory } from '@/features/debts/PaymentHistory';
+import type { PaymentRecord } from '@/features/debts/types';
 import { DebtFormDialog, type DebtAccountOption, type DebtEditableItem } from '@/features/debts/DebtFormDialog';
 import { Badge } from '@/components/ui/badge';
 import { Button, buttonVariants } from '@/components/ui/button';
@@ -34,7 +33,6 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Progress } from '@/components/ui/progress';
-import { ScrollArea } from '@/components/ui/scroll-area';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Separator } from '@/components/ui/separator';
 import { Switch } from '@/components/ui/switch';
@@ -98,20 +96,6 @@ interface DebtDetailRecord {
   installment_amount?: number;
   remind_days_before?: number;
   note?: string;
-}
-
-interface PaymentRecord {
-  id: number | string;
-  debt_id?: number | string;
-  amount: number;
-  payment_date?: string;
-  date?: string;
-  payment_kind?: DebtPaymentKind;
-  period_month?: string;
-  installment_index?: number;
-  account_name?: string | null;
-  expense_id?: number | null;
-  note: string;
 }
 
 interface DebtJarRecord {
@@ -505,20 +489,18 @@ export function DebtDetailPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-3 divide-x divide-border gap-2 text-center">
-              <div>
-                <p className="mb-1 text-[10px] uppercase tracking-wider text-muted-foreground">{isReceivable ? 'Đã thu' : 'Gốc đã trả'}</p>
-                <p className="text-sm font-semibold tabular-nums text-emerald-600">{formatCurrency(paidAmount)}</p>
-              </div>
-              <div>
-                <p className="mb-1 text-[10px] uppercase tracking-wider text-muted-foreground">Còn lại</p>
-                <p className="text-sm font-semibold tabular-nums text-foreground">{formatCurrency(remaining)}</p>
-              </div>
-              <div>
-                <p className="mb-1 text-[10px] uppercase tracking-wider text-muted-foreground">{isReceivable ? 'Tổng cho vay' : 'Tổng gốc'}</p>
-                <p className="text-sm font-semibold tabular-nums text-muted-foreground">{formatCurrency(debt.total_amount)}</p>
-              </div>
-            </div>
+            <dl className="divide-y divide-slate-100 sm:grid sm:grid-cols-3 sm:divide-x sm:divide-y-0 sm:text-center">
+              {[
+                { label: isReceivable ? 'Đã thu' : 'Gốc đã trả', value: paidAmount, tone: 'text-emerald-600' },
+                { label: 'Còn lại', value: remaining, tone: 'text-foreground' },
+                { label: isReceivable ? 'Tổng cho vay' : 'Tổng gốc', value: debt.total_amount, tone: 'text-muted-foreground' },
+              ].map((item) => (
+                <div key={item.label} className="flex items-baseline justify-between gap-3 py-2 sm:block sm:px-2 sm:py-0">
+                  <dt className="text-[13px] text-muted-foreground sm:mb-1">{item.label}</dt>
+                  <dd className={cn('text-[15px] font-semibold tabular-nums sm:text-sm', item.tone)}>{formatCurrency(item.value)}</dd>
+                </div>
+              ))}
+            </dl>
           </CardContent>
         </Card>
 
@@ -804,12 +786,11 @@ export function DebtDetailPage() {
                       return (
                         <div key={periodKey} className="flex items-center justify-between gap-3 px-4 py-3">
                           <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-2">
-                              <span className="text-xs font-bold text-slate-900">Kỳ {item.index}</span>
-                              <span className="text-xs text-slate-500">({item.periodMonth})</span>
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                              <span className="whitespace-nowrap text-[13px] font-semibold text-slate-900">Kỳ {item.index}</span>
                               <span
                                 className={cn(
-                                  'rounded-md px-1.5 py-0.5 text-[10px] font-semibold',
+                                  'whitespace-nowrap rounded-md px-1.5 py-0.5 text-[10px] font-semibold',
                                   item.status === 'paid'
                                     ? 'bg-emerald-100 text-emerald-800'
                                     : item.status === 'overdue'
@@ -829,7 +810,7 @@ export function DebtDetailPage() {
                               </span>
                             </div>
                             <p className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500">
-                              <CalendarClock className="size-3" /> Hạn {formatDate(item.dueDate)}
+                              <CalendarClock className="size-3 shrink-0" /> Hạn {formatDate(item.dueDate)}
                               {item.paidAmount > 0 && item.status !== 'paid'
                                 ? ` · Đã đóng ${formatCurrency(item.paidAmount)}`
                                 : ''}
@@ -937,84 +918,7 @@ export function DebtDetailPage() {
           </CardContent>
         </Card>
 
-        {/* Payment History */}
-        <Card className="rounded-2xl border-border bg-white shadow-2xs">
-          <CardHeader className="p-4 pb-2">
-            <CardTitle className="flex items-center gap-2 text-sm font-medium">
-              <History className="size-4 text-primary" /> Lịch sử thanh toán ({payments.length})
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="p-0">
-            {payments.length === 0 ? (
-              <p className="py-6 text-center text-xs text-muted-foreground">Chưa có lịch sử giao dịch</p>
-            ) : (
-              <ScrollArea className="h-[260px]">
-                <div className="divide-y divide-border">
-                  {payments.map((p) => {
-                    const pKind = p.payment_kind ?? 'principal';
-                    return (
-                      <div key={p.id} className="flex items-center justify-between gap-3 p-4 transition-colors hover:bg-accent/30">
-                        <div className="flex min-w-0 items-center gap-3">
-                          <div className={cn(
-                            'flex size-8 shrink-0 items-center justify-center rounded-full',
-                            pKind === 'interest'
-                              ? 'bg-amber-500/10 text-amber-600'
-                              : pKind === 'installment'
-                                ? 'bg-sky-500/10 text-sky-600'
-                                : 'bg-emerald-500/10 text-emerald-600',
-                          )}>
-                            <FileText className="size-4" />
-                          </div>
-                          <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <p className="truncate text-sm font-medium">{p.note || actionLabel}</p>
-                              <span className={cn(
-                                'rounded px-1.5 py-0.5 text-[10px] font-semibold',
-                                pKind === 'interest'
-                                  ? 'bg-amber-50 text-amber-800'
-                                  : pKind === 'installment'
-                                    ? 'bg-sky-50 text-sky-800'
-                                    : 'bg-slate-100 text-slate-600',
-                              )}>
-                                {pKind === 'interest'
-                                  ? `Lãi${p.period_month ? ` ${p.period_month}` : ''}`
-                                  : pKind === 'installment'
-                                    ? `Trả góp${p.installment_index ? ` #${p.installment_index}` : ''}`
-                                    : 'Gốc'}
-                              </span>
-                            </div>
-                            <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                              <span className="inline-flex items-center gap-1">
-                                <Clock className="size-3" /> {formatDate(p.payment_date || p.date || '')}
-                              </span>
-                              {p.account_name ? <span>· {p.account_name}</span> : null}
-                              {p.expense_id ? <span className="text-emerald-700">· Đã đồng bộ ví</span> : null}
-                            </p>
-                          </div>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1.5">
-                          <div className="text-sm font-semibold tabular-nums text-emerald-600">
-                            +{formatCurrency(p.amount)}
-                          </div>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-sm"
-                            aria-label="Xóa lần thanh toán này"
-                            onClick={() => void handleDeletePayment(p.id)}
-                            className="text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                          >
-                            <Trash2 className="size-4" />
-                          </Button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </ScrollArea>
-            )}
-          </CardContent>
-        </Card>
+        <PaymentHistory payments={payments} isReceivable={isReceivable} onDelete={handleDeletePayment} />
       </div>
 
       <DebtFormDialog

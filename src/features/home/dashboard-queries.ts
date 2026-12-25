@@ -12,6 +12,9 @@ interface DashboardQueryInput {
 
 const LEDGER_SCOPE = (alias: string) => `(${alias}.ledger_id = ? OR (${alias}.ledger_id IS NULL AND ${alias}.user_id = ?))`;
 
+const IS_DEBT_PAYMENT = `EXISTS (SELECT 1 FROM debt_payments dp JOIN debts d ON d.id = dp.debt_id
+                WHERE dp.expense_id = e.id AND d.direction = 'payable')`;
+
 /** Thứ tự phần tử khớp với thứ tự kết quả của `db.batch` trong `/api/dashboard`. */
 export function buildDashboardQueries({ ledgerId, userId, month, today }: DashboardQueryInput): InStatement[] {
   const { start, end } = getMonthRange(month);
@@ -31,10 +34,12 @@ export function buildDashboardQueries({ ledgerId, userId, month, today }: Dashbo
                 WHEN e.type = 'expense' THEN -e.amount ELSE 0 END), 0) AS unassigned_net,
               COALESCE(SUM(CASE WHEN e.expense_date >= ? AND e.expense_date < ? AND e.type = 'income' THEN e.amount ELSE 0 END), 0) AS income,
               COALESCE(SUM(CASE WHEN e.expense_date >= ? AND e.expense_date < ? AND e.type = 'expense' THEN e.amount ELSE 0 END), 0) AS expense,
-              COALESCE(SUM(CASE WHEN e.expense_date >= ? AND e.expense_date < ? AND e.type = 'expense' THEN e.amount ELSE 0 END), 0) AS prev_expense
+              COALESCE(SUM(CASE WHEN e.expense_date >= ? AND e.expense_date < ? AND e.type = 'expense' THEN e.amount ELSE 0 END), 0) AS prev_expense,
+              COALESCE(SUM(CASE WHEN e.expense_date >= ? AND e.expense_date < ? AND e.type = 'expense' AND ${IS_DEBT_PAYMENT} THEN e.amount ELSE 0 END), 0) AS debt_paid,
+              COALESCE(SUM(CASE WHEN e.expense_date >= ? AND e.expense_date < ? AND e.type = 'expense' AND ${IS_DEBT_PAYMENT} THEN e.amount ELSE 0 END), 0) AS prev_debt_paid
             FROM expenses e
             WHERE ${LEDGER_SCOPE('e')}`,
-      args: [start, end, start, end, prevStart, prevEnd, ...scope],
+      args: [start, end, start, end, prevStart, prevEnd, start, end, prevStart, prevEnd, ...scope],
     },
     {
       sql: `SELECT a.id, a.name, a.type, a.is_default,

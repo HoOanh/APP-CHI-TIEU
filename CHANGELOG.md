@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.6.1 (2026-12-25)
+
+### Cải tiến
+
+- **Bảng công nợ** có bố cục mới: các cột thẳng hàng, thấy ngay kỳ trả, số còn lại và các nút xem, sửa, xóa.
+- **Tổng quan** và **Thống kê** cho biết trong số đã chi có bao nhiêu là trả nợ, và phần chi còn lại tăng hay giảm.
+
+### Sửa lỗi
+
+- Lịch sử thanh toán không còn mất nút xóa trên màn hình nhỏ. App hỏi lại trước khi xóa một lần thanh toán.
+- Số tiền và kỳ trả góp không còn đè lên nhau trên màn hình nhỏ.
+
 ## v1.6.0 (2026-12-25)
 
 ### Tính năng

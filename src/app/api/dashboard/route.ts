@@ -124,6 +124,8 @@ export async function GET(request: NextRequest) {
         income: Number(row?.income) || 0,
         expense: Number(row?.expense) || 0,
         prevExpense: Number(row?.prev_expense) || 0,
+        debtPaid: Number(row?.debt_paid) || 0,
+        prevDebtPaid: Number(row?.prev_debt_paid) || 0,
       },
       dailyPlan: computeDailyPlan(jars, month, today),
       jarAlerts: buildJarAlerts(jars, today),

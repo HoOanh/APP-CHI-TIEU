@@ -70,9 +70,15 @@ export async function GET(request: NextRequest) {
       summary: {
         income: Number(total?.income) || 0,
         expense: Number(total?.expense) || 0,
+        debtPaid: Number(total?.debt_paid) || 0,
         count: Number(total?.count) || 0,
         previous: range.previous
-          ? { income: Number(total?.previous_income) || 0, expense: Number(total?.previous_expense) || 0, label: range.previous.label }
+          ? {
+              income: Number(total?.previous_income) || 0,
+              expense: Number(total?.previous_expense) || 0,
+              debtPaid: Number(total?.previous_debt_paid) || 0,
+              label: range.previous.label,
+            }
           : null,
       },
       liquidBalance: Number(balance.rows[0]?.balance) || 0,

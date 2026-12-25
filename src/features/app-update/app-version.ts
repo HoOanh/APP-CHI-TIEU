@@ -20,10 +20,29 @@ export interface AppVersionPayload {
   changelog: ReleaseNoteEntry[];
 }
 
-export const APP_VERSION = process.env.NEXT_PUBLIC_APP_VERSION || '1.6.0';
+export const APP_VERSION = process.env.NEXT_PUBLIC_APP_VERSION || '1.6.1';
 export const APP_BUILD_ID = process.env.NEXT_PUBLIC_BUILD_ID || APP_VERSION;
 
 export const APP_CHANGELOG: ReleaseNoteEntry[] = [
+  {
+    version: '1.6.1',
+    date: '2026-12-25',
+    title: 'Bảng công nợ dễ đọc hơn',
+    highlights: [
+      {
+        type: 'improvement',
+        text: 'Bảng công nợ có bố cục mới: các cột thẳng hàng, thấy ngay kỳ trả, số còn lại và các nút xem, sửa, xóa.',
+      },
+      {
+        type: 'improvement',
+        text: 'Tổng quan và Thống kê cho biết trong số đã chi có bao nhiêu là trả nợ, và phần chi còn lại tăng hay giảm.',
+      },
+      {
+        type: 'fix',
+        text: 'Lịch sử thanh toán không còn mất nút xóa trên màn hình nhỏ. App hỏi lại trước khi xóa một lần thanh toán.',
+      },
+    ],
+  },
   {
     version: '1.6.0',
     date: '2026-12-25',

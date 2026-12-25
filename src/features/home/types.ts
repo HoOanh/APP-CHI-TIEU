@@ -38,6 +38,9 @@ export interface HomeSummary {
   income: number;
   expense: number;
   prevExpense: number;
+  /** Phần trả nợ đã nằm trong `expense` và `prevExpense`. */
+  debtPaid: number;
+  prevDebtPaid: number;
 }
 
 export interface DashboardResponse {

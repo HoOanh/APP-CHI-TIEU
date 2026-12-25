@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { debtPaidNote } from '../src/lib/debt-paid-note.ts';
 import { createClient } from '@libsql/client';
 import {
   buildCumulative,
@@ -120,6 +121,10 @@ test('câu truy vấn thống kê tách đúng kỳ, tag, danh mục và số d�
       (10, 1, 1, 1, 3, 30, 'Bỏ hũ', NULL, '2026-12-09', 'transfer');
     INSERT INTO tags (id, ledger_id, name) VALUES (1, 1, 'dulich');
     INSERT INTO expense_tags (expense_id, tag_id) VALUES (1, 1);
+    INSERT INTO debts (id, user_id, ledger_id, name, total_amount, start_date, due_date, direction) VALUES
+      (1, 1, 1, 'Vay', 9000, '2026-10-01', '', 'payable'), (2, 1, 1, 'Cho vay', 9000, '2026-10-01', '', 'receivable');
+    INSERT INTO debt_payments (user_id, ledger_id, debt_id, expense_id, amount, payment_date) VALUES
+      (1, 1, 1, 2, 100, '2026-12-04'), (1, 1, 1, NULL, 55, '2026-12-04'), (1, 1, 1, 5, 40, '2026-11-10'), (1, 1, 2, 4, 5000, '2026-12-01');
   `);
   const comparable = getComparableRange('2026-12', '2026-12-25');
   const input = {
@@ -129,6 +134,8 @@ test('câu truy vấn thống kê tách đúng kỳ, tag, danh mục và số d�
   const [totals, , previousDays, trend, categories, top, repeats, balance, average] = await db.batch(buildStatsQueries(input), 'read');
   assert.equal(Number(totals.rows[0].expense), 370);
   assert.equal(Number(totals.rows[0].previous_expense), 40);
+  // Chỉ tính khoản trả nợ đã ghi vào ví; khoản không ghi ví và tiền thu nợ về không tính.
+  assert.deepEqual([totals.rows[0].debt_paid, totals.rows[0].previous_debt_paid].map(Number), [100, 40]);
   assert.equal(previousDays.rows.length, 2);
   assert.deepEqual(trend.rows.map((row) => row.date), ['2026-11', '2026-12']);
   assert.deepEqual(categories.rows.map((row) => [Number(row.category_key), Number(row.amount), Number(row.previous)]), [[901, 300, 40], [0, 70, 0]]);
@@ -149,4 +156,12 @@ test('câu truy vấn thống kê tách đúng kỳ, tag, danh mục và số d�
   const tagged = await db.batch(buildStatsQueries({ ...input, tag: 'dulich' }), 'read');
   assert.equal(Number(tagged[0].rows[0].expense), 100);
   assert.equal(Number(tagged[0].rows[0].income), 0);
+});
+
+test('ghi chú trả nợ tách đúng phần chi còn lại', () => {
+  const now = { expense: 19_950_000, debtPaid: 5_650_000 };
+  assert.equal(debtPaidNote(now, { expense: 12_000_000, debtPaid: 0 }), 'Trong đó trả nợ 5.650.000đ. Không tính trả nợ thì chi tăng 19%.');
+  assert.equal(debtPaidNote(now, null), 'Trong đó trả nợ 5.650.000đ.');
+  assert.equal(debtPaidNote({ expense: 9, debtPaid: 0 }, { expense: 9, debtPaid: 0 }), null);
+  assert.equal(debtPaidNote({ expense: 90, debtPaid: 0 }, { expense: 150, debtPaid: 50 }), 'Kỳ này chưa trả nợ. Không tính trả nợ thì chi giảm 10%.');
 });

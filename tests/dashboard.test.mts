@@ -150,6 +150,17 @@ test('Dashboard queries return totals that agree with each other', async () => {
   assert.equal(Number(budgets.rows[0].spent_amount), 210_000);
 });
 
+test('Debt payments stay inside total spending and are reported separately', async () => {
+  const db = await seededDb();
+  await db.batch([
+    "INSERT INTO debts (id, user_id, ledger_id, name, total_amount, start_date, due_date, direction) VALUES (1, 1, 1, 'Vay', 900000, '2026-10-01', '', 'payable')",
+    "INSERT INTO debt_payments (user_id, ledger_id, debt_id, expense_id, amount, payment_date) SELECT 1, 1, 1, id, amount, expense_date FROM expenses WHERE amount IN (200000, 40000, 70000)",
+  ]);
+  const [summary] = await db.batch(buildDashboardQueries({ ledgerId: 1, userId: 1, month: '2026-12', today: '2026-12-24' }), 'read');
+  const row = summary.rows[0];
+  assert.deepEqual([row.expense, row.debt_paid, row.prev_debt_paid].map(Number), [300_000, 200_000, 40_000]);
+});
+
 test('Weekly jar count includes days of the same week that fall in the previous month', async () => {
   const db = await seededDb();
   await db.execute(`INSERT INTO expenses (user_id, ledger_id, account_id, amount, description, category_id, expense_date, type)

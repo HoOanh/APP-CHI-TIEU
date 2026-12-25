@@ -2,6 +2,7 @@ import type { HomeSummary } from '@/features/home/types';
 import { HERO_SURFACE, HeroWatermark } from '@/components/shared/HeroSurface';
 import { MonthPicker } from '@/components/shared/MonthPicker';
 import { Skeleton } from '@/components/ui/skeleton';
+import { debtPaidNote } from '@/lib/debt-paid-note';
 import { cn, formatCurrency } from '@/lib/utils';
 
 interface HeroCardProps {
@@ -31,6 +32,9 @@ export function HeroCard({ summary, month, isCurrentMonth, onMonthChange }: Hero
   const remaining = summary ? summary.income - summary.expense : 0;
   const spentPercent = summary && summary.income > 0 ? Math.round((summary.expense / summary.income) * 100) : null;
   const comparison = summary ? compareText(summary.expense, summary.prevExpense, isCurrentMonth) : null;
+  const debtNote = summary
+    ? debtPaidNote(summary, { expense: summary.prevExpense, debtPaid: summary.prevDebtPaid })
+    : null;
   const balanceText = summary ? balance(summary.walletBalance) : '';
 
   return (
@@ -64,6 +68,7 @@ export function HeroCard({ summary, month, isCurrentMonth, onMonthChange }: Hero
               ) : null}
               {comparison ? <span>{comparison}</span> : null}
             </div>
+            {debtNote ? <p className="mt-1 text-[13px] leading-5">{debtNote}</p> : null}
             <div className="mt-[18px] md:mt-6">
               <div className="h-2 overflow-hidden rounded-full bg-white/30" aria-hidden>
                 <div className="h-full rounded-full bg-white" style={{ width: `${Math.min(100, spentPercent ?? 0)}%` }} />

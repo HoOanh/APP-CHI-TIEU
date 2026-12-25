@@ -41,6 +41,9 @@ export function buildStatsQueries({ ledgerId, userId, period, month, range, toda
   const current: InValue[] = [range.start, range.end];
   const before: InValue[] = [previous.start, previous.end];
 
+  const isDebtPayment = `EXISTS (SELECT 1 FROM debt_payments dp JOIN debts d ON d.id = dp.debt_id
+                                 WHERE dp.expense_id = e.id AND d.direction = 'payable')`;
+
   const flow = (key: string, start: string, end: string): InStatement => ({
     sql: `SELECT ${key} AS date,
                  SUM(CASE WHEN e.type = 'income' THEN e.amount ELSE 0 END) AS income,
@@ -63,11 +66,13 @@ export function buildStatsQueries({ ledgerId, userId, period, month, range, toda
                    COUNT(CASE WHEN ${inRange} AND e.type = 'expense' THEN 1 END) AS count,
                    SUM(CASE WHEN ${inRange} AND e.type = 'income' THEN e.amount ELSE 0 END) AS previous_income,
                    SUM(CASE WHEN ${inRange} AND e.type = 'expense' THEN e.amount ELSE 0 END) AS previous_expense,
+                   SUM(CASE WHEN ${inRange} AND e.type = 'expense' AND ${isDebtPayment} THEN e.amount ELSE 0 END) AS debt_paid,
+                   SUM(CASE WHEN ${inRange} AND e.type = 'expense' AND ${isDebtPayment} THEN e.amount ELSE 0 END) AS previous_debt_paid,
                    SUM(CASE WHEN ${inRange} AND e.reimburse_status = 'pending' THEN e.amount ELSE 0 END) AS pending_reimburse,
                    COUNT(CASE WHEN ${inRange} AND e.reimburse_status = 'pending' THEN 1 END) AS pending_reimburse_count,
                    SUM(CASE WHEN ${inRange} AND e.reimburse_status = 'settled' THEN e.amount ELSE 0 END) AS settled_reimburse
             FROM expenses e WHERE ${where}`,
-      args: [...current, ...current, ...current, ...before, ...before, ...current, ...current, ...current, ...filterArgs],
+      args: [...current, ...current, ...current, ...before, ...before, ...current, ...before, ...current, ...current, ...current, ...filterArgs],
     },
     flow(PERIOD_KEY[period], range.start, range.end),
     flow(PERIOD_KEY.daily, previousMonth.start, period === 'daily' ? previousMonth.end : previousMonth.start),
