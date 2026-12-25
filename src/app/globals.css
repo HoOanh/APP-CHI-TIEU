@@ -315,3 +315,48 @@
   border-radius: 0.75rem !important;
   box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1) !important;
 }
+
+/* Thanh kéo số tiền, dùng ở Kế hoạch trả nợ */
+.money-range {
+  height: 2.75rem;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+.money-range::-webkit-slider-runnable-track {
+  height: 0.625rem;
+  border-radius: 999px;
+  background: linear-gradient(to right, #00bc7c var(--range-fill, 0%), #e2e8f0 var(--range-fill, 0%));
+}
+
+.money-range::-moz-range-track {
+  height: 0.625rem;
+  border-radius: 999px;
+  background: linear-gradient(to right, #00bc7c var(--range-fill, 0%), #e2e8f0 var(--range-fill, 0%));
+}
+
+.money-range::-webkit-slider-thumb {
+  width: 1.625rem;
+  height: 1.625rem;
+  margin-top: -0.5rem;
+  appearance: none;
+  border: 4px solid #ffffff;
+  border-radius: 999px;
+  background: #00805a;
+  box-shadow: 0 1px 5px rgb(15 23 42 / 0.35);
+}
+
+.money-range::-moz-range-thumb {
+  width: 1.125rem;
+  height: 1.125rem;
+  border: 4px solid #ffffff;
+  border-radius: 999px;
+  background: #00805a;
+  box-shadow: 0 1px 5px rgb(15 23 42 / 0.35);
+}
+
+.money-range:focus-visible {
+  outline: 2px solid #00805a;
+  border-radius: 0.75rem;
+}

@@ -110,13 +110,8 @@ interface CategoryIconProps {
   iconClassName?: string;
 }
 
-export function CategoryIcon({
-  name = 'Khác',
-  icon,
-  color = '#64748B',
-  className,
-  iconClassName,
-}: CategoryIconProps) {
+/** Riêng hình icon, lấy màu theo chữ xung quanh. */
+export function CategoryGlyph({ name = 'Khác', icon, className }: Pick<CategoryIconProps, 'name' | 'icon' | 'className'>) {
   const normalizedIcon = (icon ?? '').trim().toLowerCase();
   const explicitIcon = normalizedIcon && ICON_BY_KEY[normalizedIcon] ? ICON_BY_KEY[normalizedIcon] : null;
   const normalizedName = name.trim().toLocaleLowerCase('vi');
@@ -125,6 +120,16 @@ export function CategoryIcon({
   );
   const Icon = explicitIcon ?? (matchedKey ? iconByCategory[matchedKey] : Tag);
 
+  return <Icon className={className} strokeWidth={1.9} aria-hidden />;
+}
+
+export function CategoryIcon({
+  name = 'Khác',
+  icon,
+  color = '#64748B',
+  className,
+  iconClassName,
+}: CategoryIconProps) {
   return (
     <span
       className={cn(
@@ -134,7 +139,7 @@ export function CategoryIcon({
       style={{ backgroundColor: `${color}18`, color }}
       aria-hidden="true"
     >
-      <Icon className={cn('size-[18px]', iconClassName)} strokeWidth={1.9} />
+      <CategoryGlyph name={name} icon={icon} className={cn('size-[18px]', iconClassName)} />
     </span>
   );
 }

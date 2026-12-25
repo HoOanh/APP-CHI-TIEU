@@ -1,7 +1,8 @@
 import Link from 'next/link';
-import { CardHeader, HomeCard, Meter } from '@/features/home/HomeCard';
+import { CardHeader, SectionCard, Meter } from '@/components/shared/SectionCard';
 import type { DailyJarPlan, DailyPlan } from '@/features/home/dashboard-metrics';
-import { getWeekRange, shiftDate } from '@/features/home/dashboard-metrics';
+import { getWeekRange } from '@/features/home/dashboard-metrics';
+import { shiftDate } from '@/lib/date-range';
 import { cn, formatCompactCurrency, formatCurrency } from '@/lib/utils';
 
 const WEEKDAYS = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
@@ -9,10 +10,10 @@ const roundDown = (value: number) => Math.floor(value / 1000) * 1000;
 
 export function TodayCard({ plan, dailySpending, today }: { plan: DailyPlan | null; dailySpending: Record<string, number>; today: string }) {
   return (
-    <HomeCard className="flex h-full flex-col">
+    <SectionCard>
       {plan ? <PlanSummary plan={plan} /> : <NoPlan spentToday={dailySpending[today] ?? 0} />}
       <WeekBars dailySpending={dailySpending} today={today} />
-    </HomeCard>
+    </SectionCard>
   );
 }
 
@@ -62,6 +63,15 @@ function JarRow({ jar }: { jar: DailyJarPlan }) {
   );
 }
 
+// Cột hẹp (desktop nhỏ) tự xuống một ô mỗi hàng để số tiền không bị tràn.
+const PACE_GRID = 'mt-3.5 grid grid-cols-[repeat(auto-fit,minmax(136px,1fr))] gap-2.5';
+
+const PACE_TONES = {
+  normal: { box: 'border-slate-200 bg-slate-50', value: 'text-slate-900' },
+  good: { box: 'border-emerald-200 bg-emerald-50', value: 'text-[#007a55]' },
+  bad: { box: 'border-rose-200 bg-rose-50', value: 'text-[#d11a3f]' },
+};
+
 function PaceRow({ plan }: { plan: DailyPlan }) {
   const { averagePerDay, limit, surplus, todaySpent } = plan;
 
@@ -69,14 +79,14 @@ function PaceRow({ plan }: { plan: DailyPlan }) {
     const surplusAfterToday = surplus + limit - todaySpent;
     const nextSafe = roundDown(plan.nextSafePerDay);
     return (
-      <dl className="mt-3.5 flex gap-4 border-t border-slate-100 pt-3.5">
+      <dl className={PACE_GRID}>
         <PaceStat
           label={surplusAfterToday >= 0 ? 'Còn dư tháng này' : 'Đang hụt tháng này'}
           value={formatCurrency(Math.abs(surplusAfterToday))}
           note="So với mức đặt"
           tone={surplusAfterToday >= 0 ? 'normal' : 'bad'}
         />
-        <PaceStat label="Từ mai nên chi" value={`${formatCurrency(nextSafe)}/ngày`} note="Để không vượt hũ tháng" tone={nextSafe > 0 ? 'good' : 'bad'} />
+        <PaceStat label="Từ mai nên chi" value={formatCurrency(nextSafe)} perDay note="Để không vượt hũ tháng" tone={nextSafe > 0 ? 'good' : 'bad'} />
       </dl>
     );
   }
@@ -88,11 +98,12 @@ function PaceRow({ plan }: { plan: DailyPlan }) {
   const safePerDay = roundDown(plan.safePerDay);
 
   return (
-    <dl className="mt-3.5 flex gap-4 border-t border-slate-100 pt-3.5">
+    <dl className={PACE_GRID}>
       <PaceStat label="TB chi mỗi ngày" value={averagePerDay === null ? '–' : formatCurrency(averagePerDay)} note={averageNote} tone={averageGap > 0 ? 'bad' : 'normal'} />
       <PaceStat
         label="Mức an toàn"
-        value={`${formatCurrency(safePerDay)}/ngày`}
+        value={formatCurrency(safePerDay)}
+        perDay
         note={surplus >= 1000 ? `Nhờ đang dư ${formatCurrency(roundDown(surplus))}` : 'Chia đều phần còn lại'}
         tone={safePerDay > 0 ? 'good' : 'bad'}
       />
@@ -100,12 +111,12 @@ function PaceRow({ plan }: { plan: DailyPlan }) {
   );
 }
 
-function PaceStat({ label, value, note, tone }: { label: string; value: string; note: string; tone: 'normal' | 'good' | 'bad' }) {
+function PaceStat({ label, value, perDay = false, note, tone }: { label: string; value: string; perDay?: boolean; note: string; tone: keyof typeof PACE_TONES }) {
   return (
-    <div className="min-w-0 flex-1">
-      <dt className="text-[13px] leading-5 text-slate-500">{label}</dt>
-      <dd className={cn('text-base font-semibold leading-6 tabular-nums', tone === 'good' && 'text-[#007a55]', tone === 'bad' && 'text-[#d11a3f]')}>{value}</dd>
-      <dd className="text-xs leading-[18px] text-slate-500">{note}</dd>
+    <div className={cn('min-w-0 rounded-2xl border px-2.5 py-2.5', PACE_TONES[tone].box)}>
+      <dt className="text-[13px] leading-5 text-slate-600">{label}</dt>
+      <dd className={cn('text-base font-semibold leading-6 tabular-nums', PACE_TONES[tone].value)}>{value}{perDay ? <><wbr /><span className="text-xs font-medium">/ngày</span></> : null}</dd>
+      <dd className="text-xs leading-[18px] text-slate-600">{note}</dd>
     </div>
   );
 }
@@ -133,8 +144,8 @@ function WeekBars({ dailySpending, today }: { dailySpending: Record<string, numb
   const total = days.reduce((sum, day) => sum + day.amount, 0);
 
   return (
-    <div className="mt-3.5 flex flex-1 flex-col justify-end border-t border-slate-100 pt-3.5">
-      <div className="mb-auto flex justify-between gap-3 text-sm leading-[22px]">
+    <div className="mt-3.5 border-t border-slate-100 pt-3.5">
+      <div className="flex justify-between gap-3 text-sm leading-[22px]">
         <span>Tổng chi tuần này</span>
         <span className="font-semibold tabular-nums">{formatCurrency(total)}</span>
       </div>

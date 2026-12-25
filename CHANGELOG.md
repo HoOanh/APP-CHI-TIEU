@@ -1,5 +1,21 @@
 # Changelog
 
+## v1.6.0 (2026-12-25)
+
+### Tính năng
+
+- **Thống kê mới:** xem cứ 100.000đ kiếm được thì đi đâu, tiền chi theo từng danh mục, tổng chi cộng dồn kèm dự kiến cuối tháng, 6 tháng gần đây và thứ nào hay tốn tiền. Ngân sách, trả nợ và tiết kiệm nằm chung trong **Kế hoạch tháng**.
+- **Kế hoạch trả nợ** (trong Công nợ): chọn số tiền trả mỗi tháng để biết khi nào hết nợ và đỡ bao nhiêu tiền lãi so với trả tối thiểu. Có lộ trình từng khoản, gợi ý khoản chi có thể bớt và ô thử khi có thêm tiền.
+- **Việc của tháng:** xem từng khoản nợ cần trả bao nhiêu. Bấm **Đã trả** để ghi khoản chi, tách lãi và gốc, rồi trừ vào số nợ.
+
+### Cải tiến
+
+- **Tổng quan** đưa tổng số dư ví lên đầu. Hũ quá mức, giao dịch gần đây và mục **Sắp tới và cần chú ý** dễ đọc hơn, bố cục desktop cân hơn.
+
+### Sửa lỗi
+
+- Thống kê so sánh với tháng trước theo cùng số ngày, và danh mục cộng lại khớp với tổng chi.
+
 ## v1.5.0 (2026-12-24)
 
 ### Tính năng

@@ -4,11 +4,12 @@ import { createClient, type Client } from '@libsql/client';
 import {
   buildJarAlerts,
   computeDailyPlan,
-  getComparableRange,
   getWeekRange,
   groupSpending,
 } from '../src/features/home/dashboard-metrics.ts';
+import { placeFlexibleBlocks, type DashboardLayoutInput } from '../src/features/home/dashboard-layout.ts';
 import { buildDashboardQueries } from '../src/features/home/dashboard-queries.ts';
+import { getComparableRange } from '../src/lib/date-range.ts';
 import { initializeDatabase } from '../src/server/schema.ts';
 
 const daily = {
@@ -89,7 +90,7 @@ test('buildJarAlerts returns one alert per jar, overspent jars first', () => {
 });
 
 test('groupSpending keeps the total equal to the sum of every category', () => {
-  const items = [5, 9, 1, 7, 3, 2, 4].map((amount, index) => ({ id: String(index), name: `N${index}`, amount }));
+  const items = [5, 9, 1, 7, 3, 2, 4].map((amount, index) => ({ id: String(index), name: `N${index}`, color: '#64748B', amount }));
   const grouped = groupSpending(items);
   assert.equal(grouped.total, 31);
   assert.deepEqual(grouped.top.map((item) => item.amount), [9, 7, 5, 4, 3]);
@@ -169,4 +170,16 @@ test('Weekly insight is read per ledger', async () => {
   };
   assert.equal(await read(1), 1);
   assert.equal(await read(2), 0);
+});
+
+test('desktop đưa khối linh hoạt vào cột ngắn hơn', () => {
+  const empty: DashboardLayoutInput = {
+    isCurrentMonth: true, dailyJars: 0, hasSpending: true, overspentJars: 0,
+    transactionDates: Array.from({ length: 12 }, (_, index) => `2026-12-${20 - Math.floor(index / 3)}`), upcoming: 0, wallets: 0, insight: '',
+  };
+  assert.deepEqual([placeFlexibleBlocks(empty).weekly, placeFlexibleBlocks(empty).transactions], ['right', 6]);
+  const crowdedRight = placeFlexibleBlocks({ ...empty, dailyJars: 4, upcoming: 6 });
+  assert.equal(crowdedRight.weekly, 'left');
+  assert.ok(crowdedRight.transactions > 6);
+  assert.equal(placeFlexibleBlocks({ ...empty, transactionDates: [] }).transactions, 0);
 });

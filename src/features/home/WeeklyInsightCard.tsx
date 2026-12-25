@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { HomeCard } from '@/features/home/HomeCard';
+import { SectionCard } from '@/components/shared/SectionCard';
 import { useToast } from '@/hooks/useToast';
 import { formatShortDate } from '@/lib/utils';
 
@@ -37,7 +37,7 @@ export function WeeklyInsightCard({ initialInsight }: { initialInsight: Insight 
   }
 
   return (
-    <HomeCard>
+    <SectionCard>
       <div className="flex items-center justify-between gap-3">
         <h2 className="text-base font-semibold leading-6 tracking-[-0.01em] text-slate-900">Tổng kết tuần</h2>
         <button
@@ -57,6 +57,6 @@ export function WeeklyInsightCard({ initialInsight }: { initialInsight: Insight 
       ) : (
         <p className="mt-2 text-sm leading-[22px] text-slate-500">Chưa có tổng kết. Bấm “Viết tổng kết” để xem nhận xét chi tiêu 7 ngày qua.</p>
       )}
-    </HomeCard>
+    </SectionCard>
   );
 }

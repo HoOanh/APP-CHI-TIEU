@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { ChevronRight, Plus, Wallet, WalletCards, type LucideIcon } from 'lucide-react';
-import { HERO_SURFACE, HeroWatermark } from '@/features/home/HeroCard';
+import { HERO_SURFACE, HeroWatermark } from '@/components/shared/HeroSurface';
 import { cn } from '@/lib/utils';
 
 export function FirstRun({ month, isViewer }: { month: string; isViewer: boolean }) {

@@ -1,6 +1,6 @@
 import Link from 'next/link';
-import { CardHeader, HomeCard } from '@/features/home/HomeCard';
-import { getMonthRange, shiftDate } from '@/features/home/dashboard-metrics';
+import { CardHeader, SectionCard } from '@/components/shared/SectionCard';
+import { getMonthRange, shiftDate } from '@/lib/date-range';
 import { cn, formatCurrency, formatShortDate, getWeekdayLabel } from '@/lib/utils';
 
 const WEEKDAYS = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
@@ -19,7 +19,7 @@ export function SpendingCalendar({ month, today, dailySpending }: { month: strin
   const peak = days.reduce<string | null>((best, date) => ((dailySpending[date] ?? 0) > (best ? dailySpending[best] : 0) ? date : best), null);
 
   return (
-    <HomeCard>
+    <SectionCard>
       <CardHeader title="Lịch chi tiêu" note={`Tháng ${Number(month.slice(5, 7))}`} />
       <div className="mt-1.5 grid grid-cols-7 gap-1.5 text-center">
         {WEEKDAYS.map((label) => <span key={label} className="pb-0.5 text-xs leading-[18px] text-slate-500" aria-hidden>{label}</span>)}
@@ -62,6 +62,6 @@ export function SpendingCalendar({ month, today, dailySpending }: { month: strin
           <span className="font-semibold tabular-nums">{formatCurrency(dailySpending[peak])}</span>
         </p>
       ) : null}
-    </HomeCard>
+    </SectionCard>
   );
 }

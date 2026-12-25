@@ -81,8 +81,9 @@ Mọi endpoint đều tuân thủ:
 - `DELETE /api/debts/[id]/payments/[paymentId]`:
   - Xóa payment + xóa `expense_id` liên kết (nếu user chọn) + tính lại trạng thái `debts.status`.
 - `GET /api/debts/jars`: Trả chuẩn `planned_amount` và `actual_paid` (khớp UI).
-- `POST /api/debts/simulate`:
-  - Input `{ monthlyBudget, strategy: 'avalanche' | 'snowball' }` → trả lịch trình trả từng tháng, tháng tất toán từng khoản và tổng lãi ước tính.
+- `GET / PUT / DELETE /api/debts/plan`:
+  - `GET` trả các khoản phải trả, thu chi trung bình 3 tháng, số đã trả tháng này và kế hoạch đã lưu. Lộ trình được tính ngay trên trình duyệt.
+  - `PUT` nhận `{ monthlyBudget, strategy: 'avalanche' | 'snowball' }` và lưu theo người dùng, theo sổ.
 
 ---
 

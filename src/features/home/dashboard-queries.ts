@@ -1,5 +1,6 @@
 import type { InStatement } from '@libsql/client';
-import { getComparableRange, getMonthRange, getWeekRange } from './dashboard-metrics.ts';
+import { getWeekRange } from './dashboard-metrics.ts';
+import { getComparableRange, getMonthRange } from '../../lib/date-range.ts';
 import { UNCLASSIFIED_EXPENSE } from '../../server/schema.ts';
 
 interface DashboardQueryInput {
@@ -53,6 +54,7 @@ export function buildDashboardQueries({ ledgerId, userId, month, today }: Dashbo
       sql: `SELECT e.id, e.amount, e.description, e.expense_date AS date, e.type,
                    COALESCE(co.name, c.name, '${UNCLASSIFIED_EXPENSE}') AS category_name,
                    COALESCE(co.icon, c.icon, 'tag') AS category_icon,
+                   COALESCE(co.color, c.color, '#64748B') AS category_color,
                    a1.name AS account_name, a2.name AS to_account_name,
                    cu.name AS created_by_name,
                    CASE WHEN e.type = 'expense' AND e.category_id IS NOT NULL AND EXISTS (
@@ -68,7 +70,7 @@ export function buildDashboardQueries({ ledgerId, userId, month, today }: Dashbo
             LEFT JOIN accounts a2 ON a2.id = e.to_account_id
             LEFT JOIN users cu ON cu.id = COALESCE(e.created_by_user_id, e.user_id)
             WHERE ${LEDGER_SCOPE('e')} AND e.expense_date < ?
-            ORDER BY e.expense_date DESC, e.id DESC LIMIT 6`,
+            ORDER BY e.expense_date DESC, e.id DESC LIMIT 12`,
       args: [...scope, userId, ...scope, end],
     },
     {
@@ -95,6 +97,7 @@ export function buildDashboardQueries({ ledgerId, userId, month, today }: Dashbo
       // id 0 gộp khoản chưa có danh mục với danh mục "Chưa phân loại" có sẵn.
       sql: `SELECT CASE WHEN c.id IS NULL OR c.name = '${UNCLASSIFIED_EXPENSE}' THEN 0 ELSE c.id END AS category_key,
                    COALESCE(co.name, c.name, '${UNCLASSIFIED_EXPENSE}') AS name,
+                   COALESCE(co.color, c.color, '#64748B') AS color,
                    SUM(e.amount) AS spent_amount
             FROM expenses e
             LEFT JOIN categories c ON c.id = e.category_id

@@ -1,12 +1,12 @@
 import Link from 'next/link';
-import { CardHeader, HomeCard } from '@/features/home/HomeCard';
+import { CardHeader, SectionCard } from '@/components/shared/SectionCard';
 import type { HomeAccount } from '@/features/home/types';
 import { cn, formatCurrency } from '@/lib/utils';
 
 export function WalletsCard({ accounts, total }: { accounts: HomeAccount[]; total: number }) {
   const format = (value: number) => `${value < 0 ? '−' : ''}${formatCurrency(Math.abs(value))}`;
   return (
-    <HomeCard className="pb-2.5">
+    <SectionCard className="pb-2.5">
       <CardHeader title="Ví" href="/settings/accounts" linkLabel="Quản lý" />
       <p className={cn('mb-1.5 mt-1 text-2xl font-semibold leading-8 tracking-[-0.03em] tabular-nums', total < 0 && 'text-[#be123c]')}>{format(total)}</p>
       <ul>
@@ -19,6 +19,6 @@ export function WalletsCard({ accounts, total }: { accounts: HomeAccount[]; tota
           </li>
         ))}
       </ul>
-    </HomeCard>
+    </SectionCard>
   );
 }

@@ -10,6 +10,7 @@ export interface HomeTransaction {
   type: 'income' | 'expense' | 'transfer';
   category_name: string | null;
   category_icon: string | null;
+  category_color: string;
   account_name: string | null;
   to_account_name: string | null;
   created_by_name: string | null;

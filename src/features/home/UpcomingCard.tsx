@@ -4,16 +4,17 @@ import { useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import useSWR from 'swr';
 import { ChevronRight } from 'lucide-react';
-import { CardHeader, HomeCard } from '@/features/home/HomeCard';
+import { CardHeader, SectionCard } from '@/components/shared/SectionCard';
 import type { HomeDebtReminder } from '@/features/home/types';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/useToast';
-import { shiftDate, type JarAlert } from '@/features/home/dashboard-metrics';
+import type { JarAlert } from '@/features/home/dashboard-metrics';
 import { notifyTransactionsChanged } from '@/lib/transaction-events';
-import { cn, formatCurrency, formatMoneyInput, formatShortDate, getWeekdayLabel, parseMoneyInput } from '@/lib/utils';
+import { cn, formatCurrency, formatMoneyInput, formatShortDate, parseMoneyInput } from '@/lib/utils';
 
 interface PendingOccurrence {
   id: number;
@@ -38,16 +39,19 @@ const fetchPending = async (url: string): Promise<PendingOccurrence[]> => {
   return response.json() as Promise<PendingOccurrence[]>;
 };
 
-function dueLabel(date: string, today: string): string {
-  if (date < today) return 'Quá hạn';
-  if (date === today) return 'Hôm nay';
-  if (date === shiftDate(today, 1)) return 'Ngày mai';
-  const weekday = getWeekdayLabel(date);
-  return weekday.charAt(0).toUpperCase() + weekday.slice(1);
+export function usePendingOccurrences() {
+  return useSWR('/api/recurring/pending', fetchPending);
+}
+
+function dueStatus(date: string, today: string): string {
+  const days = Math.round((Date.parse(date) - Date.parse(today)) / 86_400_000);
+  if (days < 0) return `Quá hạn ${-days} ngày`;
+  if (days === 0) return 'Hôm nay';
+  return days === 1 ? 'Ngày mai' : `Còn ${days} ngày`;
 }
 
 export function UpcomingCard({ jarAlerts, debts, today, isViewer }: UpcomingCardProps) {
-  const { data: pending = [], mutate } = useSWR('/api/recurring/pending', fetchPending);
+  const { data: pending = [], mutate } = usePendingOccurrences();
   const [selected, setSelected] = useState<PendingOccurrence | null>(null);
   const overspent = jarAlerts.filter((jar) => jar.kind === 'over');
   const others = jarAlerts.filter((jar) => jar.kind !== 'over');
@@ -55,26 +59,28 @@ export function UpcomingCard({ jarAlerts, debts, today, isViewer }: UpcomingCard
   if (jarAlerts.length + debts.length + pending.length === 0) return null;
 
   return (
-    <HomeCard className="pb-1.5">
+    <SectionCard className="pb-2">
       <CardHeader title="Sắp tới và cần chú ý" />
-      <ul className="mt-1.5 divide-y divide-slate-100">
+      <ul className="mt-1 divide-y divide-slate-100">
         {overspent.map((jar) => (
           <Row
             key={jar.id}
             href="/budgets"
-            time="Vượt mức"
-            tone="danger"
-            title={`Hũ ${jar.name} vượt ${formatCurrency(jar.spent - jar.budget)}`}
-            detail={jar.budget > 0 ? `Đã chi ${Math.round((jar.spent / jar.budget) * 100)}% mức đặt` : `Đã chi ${formatCurrency(jar.spent)}`}
+            lead={<JarTile label={jar.budget > 0 ? `${Math.round((jar.spent / jar.budget) * 100)}%` : 'Vượt'} level={100} isOver />}
+            title={jar.name}
+            status="Vượt mức"
+            isUrgent
+            detail={`Hơn mức đặt ${formatCurrency(jar.spent - jar.budget)}`}
           />
         ))}
         {pending.map((item) => (
           <Row
             key={`recurring-${item.id}`}
-            time={dueLabel(item.due_date, today)}
-            tone={item.due_date < today ? 'danger' : 'warning'}
+            lead={<DateTile date={item.due_date} today={today} />}
             title={item.title}
-            detail={[formatCurrency(item.amount), item.account_name, item.due_date < today ? `hạn ${formatShortDate(item.due_date)}` : ''].filter(Boolean).join(', ')}
+            status={dueStatus(item.due_date, today)}
+            isUrgent={item.due_date < today}
+            detail={[formatCurrency(item.amount), item.account_name].filter(Boolean).join(', ')}
             action={isViewer ? null : (
               <button
                 type="button"
@@ -82,7 +88,7 @@ export function UpcomingCard({ jarAlerts, debts, today, isViewer }: UpcomingCard
                 onClick={() => setSelected(item)}
                 className="group -my-1.5 flex min-h-11 shrink-0 items-center"
               >
-                <span className="flex h-8 items-center rounded-[10px] bg-[#e0f7ed] px-3.5 text-[13px] font-semibold text-[#00704d] group-hover:bg-[#cdf0e0]">Ghi</span>
+                <span className="flex h-8 items-center rounded-[10px] border border-slate-300 bg-white px-3.5 text-[13px] font-semibold text-slate-900 group-hover:border-slate-900">Ghi</span>
               </button>
             )}
           />
@@ -91,32 +97,30 @@ export function UpcomingCard({ jarAlerts, debts, today, isViewer }: UpcomingCard
           <Row
             key={`debt-${debt.debtId}-${debt.dueDate}`}
             href={`/debts/${debt.debtId}`}
-            time={dueLabel(debt.dueDate, today)}
-            tone={debt.dueDate < today ? 'danger' : 'warning'}
+            lead={<DateTile date={debt.dueDate} today={today} />}
             title={debt.name}
-            detail={[
-              debt.amount > 0 ? `${debt.direction === 'receivable' ? 'Thu về ' : ''}${formatCurrency(debt.amount)}` : '',
-              `hạn ${formatShortDate(debt.dueDate)}`,
-            ].filter(Boolean).join(', ')}
+            status={dueStatus(debt.dueDate, today)}
+            isUrgent={debt.dueDate < today}
+            detail={[debt.direction === 'receivable' ? 'Thu về' : 'Phải trả', debt.amount > 0 ? formatCurrency(debt.amount) : ''].filter(Boolean).join(' ')}
           />
         ))}
         {others.map((jar) => jar.kind === 'frequency' ? (
           <Row
             key={jar.id}
             href="/budgets"
-            time={PERIOD_LABELS[jar.period] ?? 'Tháng này'}
-            tone="warning"
-            title={`${jar.name} ${jar.count} lần`}
-            detail={`Bạn đặt tối đa ${jar.countLimit} lần`}
+            lead={<JarTile label={`${jar.count}/${jar.countLimit}`} level={100} />}
+            title={jar.name}
+            status={jar.count > jar.countLimit ? 'Quá số lần' : 'Đủ số lần'}
+            detail={`${PERIOD_LABELS[jar.period] ?? 'Tháng này'} ${jar.count} lần, tối đa ${jar.countLimit}`}
           />
         ) : (
           <Row
             key={jar.id}
             href="/budgets"
-            time="Sắp hết"
-            tone="warning"
-            title={`Hũ ${jar.name} còn ${formatCurrency(Math.max(0, jar.budget - jar.spent))}`}
-            detail={`Đã chi ${Math.round((jar.spent / jar.budget) * 100)}% mức đặt`}
+            lead={<JarTile label={`${Math.round((jar.spent / jar.budget) * 100)}%`} level={(jar.spent / jar.budget) * 100} />}
+            title={jar.name}
+            status="Sắp hết"
+            detail={`Còn ${formatCurrency(Math.max(0, jar.budget - jar.spent))}`}
           />
         ))}
       </ul>
@@ -130,26 +134,56 @@ export function UpcomingCard({ jarAlerts, debts, today, isViewer }: UpcomingCard
           }}
         />
       ) : null}
-    </HomeCard>
+    </SectionCard>
+  );
+}
+
+const TILE = 'relative flex size-11 shrink-0 flex-col overflow-hidden rounded-[10px] border text-center tabular-nums';
+
+/** Tờ lịch: đỏ là quá hạn, đen là hôm nay, xám là chưa tới. */
+function DateTile({ date, today }: { date: string; today: string }) {
+  const isLate = date < today;
+  const isToday = date === today;
+  return (
+    <span aria-hidden className={cn(TILE, isLate ? 'border-[#d11a3f]' : isToday ? 'border-slate-900' : 'border-slate-300')}>
+      <span className={cn('text-[10px] font-semibold leading-[15px]', isLate ? 'bg-[#d11a3f] text-white' : isToday ? 'bg-slate-900 text-white' : 'bg-slate-200 text-slate-700')}>
+        Th{Number(date.slice(5, 7))}
+      </span>
+      <span className={cn('flex flex-1 items-center justify-center text-[17px] font-semibold leading-none', isLate ? 'text-[#d11a3f]' : 'text-slate-900')}>{Number(date.slice(8, 10))}</span>
+    </span>
+  );
+}
+
+/** Hũ đầy dần theo phần đã chi; tràn mức thì đỏ đặc. */
+function JarTile({ label, level, isOver = false }: { label: string; level: number; isOver?: boolean }) {
+  return (
+    <span aria-hidden className={cn(TILE, 'items-center justify-center', isOver ? 'border-[#d11a3f] bg-[#d11a3f] text-white' : 'border-[#c98a1b] text-slate-900')}>
+      {isOver ? null : <span className="absolute inset-x-0 bottom-0 bg-[#f2cf87]" style={{ height: `${Math.min(100, level)}%` }} />}
+      <span className="relative text-[13px] font-semibold tracking-[-0.02em]">{label}</span>
+    </span>
   );
 }
 
 interface RowProps {
-  time: string;
-  tone: 'danger' | 'warning';
+  lead: ReactNode;
   title: string;
+  status: string;
+  isUrgent?: boolean;
   detail: string;
   href?: string;
   action?: ReactNode;
 }
 
-function Row({ time, tone, title, detail, href, action }: RowProps) {
+function Row({ lead, title, status, isUrgent = false, detail, href, action }: RowProps) {
   const body = (
     <>
-      <span className={cn('w-[66px] shrink-0 whitespace-nowrap text-[13px] font-semibold leading-5', tone === 'danger' ? 'text-[#d11a3f]' : 'text-[#a15c00]')}>{time}</span>
+      {lead}
       <span className="min-w-0 flex-1">
-        <span className="block break-words text-[15px] font-medium leading-[22px]">{title}</span>
-        <span className="block text-[13px] leading-5 text-slate-500">{detail}</span>
+        <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+          <span className="min-w-0 break-words text-[15px] font-medium leading-[22px] text-slate-900">{title}</span>
+          <Badge variant="outline" className={cn('rounded-md px-1.5', isUrgent ? 'border-[#d11a3f]/40 text-[#d11a3f]' : 'border-slate-300 text-slate-700')}>{status}</Badge>
+        </span>
+        <span className="block text-[13px] leading-5 tabular-nums text-slate-600">{detail}</span>
       </span>
       {action ?? (href ? <ChevronRight className="size-[18px] shrink-0 text-slate-400" aria-hidden /> : null)}
     </>

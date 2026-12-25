@@ -20,10 +20,37 @@ export interface AppVersionPayload {
   changelog: ReleaseNoteEntry[];
 }
 
-export const APP_VERSION = process.env.NEXT_PUBLIC_APP_VERSION || '1.5.0';
+export const APP_VERSION = process.env.NEXT_PUBLIC_APP_VERSION || '1.6.0';
 export const APP_BUILD_ID = process.env.NEXT_PUBLIC_BUILD_ID || APP_VERSION;
 
 export const APP_CHANGELOG: ReleaseNoteEntry[] = [
+  {
+    version: '1.6.0',
+    date: '2026-12-25',
+    title: 'Thống kê mới và kế hoạch trả nợ',
+    highlights: [
+      {
+        type: 'feature',
+        text: 'Trang Thống kê mới: cứ 100.000đ kiếm được thì đi đâu, tiền chi theo từng danh mục, dự kiến cuối tháng và thứ nào hay tốn tiền. Ngân sách, trả nợ và tiết kiệm xem chung một chỗ.',
+      },
+      {
+        type: 'feature',
+        text: 'Kế hoạch trả nợ trong mục Công nợ: chọn số tiền trả mỗi tháng để biết khi nào hết nợ và đỡ bao nhiêu tiền lãi so với trả tối thiểu.',
+      },
+      {
+        type: 'feature',
+        text: 'Việc của tháng: xem từng khoản nợ cần trả bao nhiêu. Bấm “Đã trả” để ghi khoản chi và trừ vào số nợ.',
+      },
+      {
+        type: 'improvement',
+        text: 'Trang Tổng quan đưa tổng số dư ví lên đầu. Hũ quá mức, giao dịch gần đây và mục “Sắp tới và cần chú ý” dễ đọc hơn.',
+      },
+      {
+        type: 'fix',
+        text: 'Thống kê so sánh với tháng trước theo cùng số ngày, và danh mục cộng lại khớp với tổng chi.',
+      },
+    ],
+  },
   {
     version: '1.5.0',
     date: '2026-12-24',

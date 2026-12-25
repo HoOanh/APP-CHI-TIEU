@@ -53,8 +53,10 @@ self.addEventListener('fetch', (event) => {
   if (requestUrl.origin !== self.location.origin) return;
   if (requestUrl.pathname.startsWith('/api/')) return;
 
+  // Next dev tự tải lại trang khi thấy trang do service worker trả về, thành vòng lặp vô tận.
   const isLocalDev =
     self.location.hostname === 'localhost' || self.location.hostname === '127.0.0.1';
+  if (isLocalDev) return;
 
   if (request.mode === 'navigate') {
     event.respondWith(
@@ -72,8 +74,6 @@ self.addEventListener('fetch', (event) => {
     );
     return;
   }
-
-  if (isLocalDev) return;
 
   const isNextStaticAsset = requestUrl.pathname.startsWith('/_next/static/');
   const isAppAsset = [

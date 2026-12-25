@@ -5,6 +5,7 @@ import Link from 'next/link';
 import useSWR from 'swr';
 import { Plus, Settings } from 'lucide-react';
 import { CategoryBreakdown } from '@/features/home/CategoryBreakdown';
+import { placeFlexibleBlocks } from '@/features/home/dashboard-layout';
 import { FirstRun } from '@/features/home/FirstRun';
 import { HeroCard } from '@/features/home/HeroCard';
 import { OverspentJars } from '@/features/home/OverspentJars';
@@ -12,7 +13,7 @@ import { RecentTransactions } from '@/features/home/RecentTransactions';
 import { SpendingCalendar } from '@/features/home/SpendingCalendar';
 import { TodayCard } from '@/features/home/TodayCard';
 import type { DashboardResponse } from '@/features/home/types';
-import { UpcomingCard } from '@/features/home/UpcomingCard';
+import { UpcomingCard, usePendingOccurrences } from '@/features/home/UpcomingCard';
 import { WalletsCard } from '@/features/home/WalletsCard';
 import { LedgerSwitcher } from '@/features/ledgers/LedgerSwitcher';
 import { QuickEntryAccess } from '@/features/chat/QuickEntryAccess';
@@ -101,6 +102,9 @@ export function HomePage() {
   );
 }
 
+// Khối cuối mỗi cột giãn ra để đáy hai cột thẳng hàng.
+const COLUMN = 'contents lg:flex lg:min-w-0 lg:flex-col lg:gap-5 lg:[&>:last-child]:grow lg:[&>:last-child>section]:h-full';
+
 interface DashboardSectionsProps {
   data: DashboardResponse | undefined;
   month: string;
@@ -112,41 +116,62 @@ interface DashboardSectionsProps {
 
 /** Trên mobile hai cột tan ra (`contents`) để xếp lại thứ tự khối bằng `order`. */
 function DashboardSections({ data, month, today, isCurrentMonth, isViewer, onMonthChange }: DashboardSectionsProps) {
-  const showWallets = Boolean(data && (data.modules.multi_account || data.accounts.length > 1));
+  const { data: pending = [] } = usePendingOccurrences();
+  const hero = <HeroCard summary={data?.summary ?? null} month={month} isCurrentMonth={isCurrentMonth} onMonthChange={onMonthChange} />;
+
+  if (!data) {
+    return (
+      <div className="flex flex-col gap-3.5 lg:grid lg:grid-cols-12 lg:items-start lg:gap-5">
+        <div className={isCurrentMonth ? 'lg:col-span-6 xl:col-span-7' : 'lg:col-span-12'}>{hero}</div>
+        {isCurrentMonth ? <Skeleton className="h-80 rounded-[22px] lg:col-span-6 xl:col-span-5" /> : null}
+        <Skeleton className="h-72 rounded-[22px] lg:col-span-12" />
+      </div>
+    );
+  }
+
+  const showWallets = data.modules.multi_account || data.accounts.length > 1;
+  const overspentJars = data.jarAlerts.filter((jar) => jar.kind === 'over');
+  const layout = placeFlexibleBlocks({
+    isCurrentMonth,
+    dailyJars: data.dailyPlan?.jars.length ?? 0,
+    hasSpending: data.summary.expense > 0,
+    overspentJars: overspentJars.length,
+    transactionDates: data.recent.map((transaction) => transaction.date),
+    upcoming: isCurrentMonth ? data.jarAlerts.length + data.debtReminders.length + pending.length : 0,
+    wallets: showWallets ? data.accounts.length : 0,
+    insight: data.latestInsight?.content ?? '',
+  });
+  const overspent = overspentJars.length > 0 ? <div className="order-6 lg:order-none"><OverspentJars jars={overspentJars} /></div> : null;
+  const weekly = isCurrentMonth ? <div className="order-9 lg:order-none"><WeeklyInsightCard initialInsight={data.latestInsight} /></div> : null;
+  const wallets = showWallets ? <div className="order-8 lg:order-none"><WalletsCard accounts={data.accounts} total={data.summary.walletBalance} /></div> : null;
 
   return (
-    <div className="flex flex-col gap-3.5 lg:grid lg:grid-cols-12 lg:items-start lg:gap-5">
-      <div className={cn('order-1 lg:self-stretch', isCurrentMonth ? 'lg:col-span-7' : 'lg:col-span-12')}>
-        <HeroCard summary={data?.summary ?? null} month={month} isCurrentMonth={isCurrentMonth} onMonthChange={onMonthChange} />
-      </div>
-      {isCurrentMonth ? (
-        <div className="order-2 lg:col-span-5 lg:self-stretch">
-          {data ? <TodayCard plan={data.dailyPlan} dailySpending={data.dailySpending} today={today} /> : <Skeleton className="h-80 rounded-[22px]" />}
+    <div className="flex flex-col gap-3.5 lg:grid lg:grid-cols-12 lg:gap-5">
+      {isCurrentMonth ? null : <div className="order-1 lg:order-none lg:col-span-12">{hero}</div>}
+      <div className={cn(COLUMN, 'lg:col-span-6 xl:col-span-7')}>
+        {isCurrentMonth ? <div className="order-1 lg:order-none">{hero}</div> : null}
+        <div className="order-5 lg:order-none"><CategoryBreakdown items={data.categorySpending} month={month} /></div>
+        {layout.overspent === 'left' ? overspent : null}
+        <div className="order-7 lg:order-none">
+          <RecentTransactions transactions={data.recent.slice(0, layout.transactions)} dailySpending={data.dailySpending} today={today} showCreator={data.ledger.isShared} />
         </div>
-      ) : null}
-      {data ? (
-        <>
-          <div className="contents lg:order-3 lg:col-span-7 lg:flex lg:flex-col lg:gap-5">
-            <div className="order-5 lg:order-none"><CategoryBreakdown items={data.categorySpending} month={month} /></div>
-            <div className="order-6 empty:hidden lg:order-none"><OverspentJars jars={data.jarAlerts.filter((jar) => jar.kind === 'over')} /></div>
-            <div className="order-7 lg:order-none">
-              <RecentTransactions transactions={data.recent} dailySpending={data.dailySpending} today={today} showCreator={data.ledger.isShared} />
+        {layout.wallets === 'left' ? wallets : null}
+        {layout.weekly === 'left' ? weekly : null}
+      </div>
+      <div className={cn(COLUMN, 'lg:col-span-6 xl:col-span-5')}>
+        {isCurrentMonth ? (
+          <>
+            <div className="order-2 lg:order-none"><TodayCard plan={data.dailyPlan} dailySpending={data.dailySpending} today={today} /></div>
+            <div className="order-3 empty:hidden lg:order-none">
+              <UpcomingCard jarAlerts={data.jarAlerts} debts={data.debtReminders} today={today} isViewer={isViewer} />
             </div>
-            {isCurrentMonth ? <div className="order-9 lg:order-none"><WeeklyInsightCard initialInsight={data.latestInsight} /></div> : null}
-          </div>
-          <div className="contents lg:order-4 lg:col-span-5 lg:flex lg:flex-col lg:gap-5">
-            <div className="order-4 lg:order-none"><SpendingCalendar month={month} today={today} dailySpending={data.dailySpending} /></div>
-            {isCurrentMonth ? (
-              <div className="order-3 empty:hidden lg:order-none">
-                <UpcomingCard jarAlerts={data.jarAlerts} debts={data.debtReminders} today={today} isViewer={isViewer} />
-              </div>
-            ) : null}
-            {showWallets ? (
-              <div className="order-8 lg:order-none"><WalletsCard accounts={data.accounts} total={data.summary.walletBalance} /></div>
-            ) : null}
-          </div>
-        </>
-      ) : <Skeleton className="order-3 h-72 rounded-[22px] lg:col-span-12" />}
+          </>
+        ) : null}
+        {layout.overspent === 'right' ? overspent : null}
+        <div className="order-4 lg:order-none"><SpendingCalendar month={month} today={today} dailySpending={data.dailySpending} /></div>
+        {layout.wallets === 'right' ? wallets : null}
+        {layout.weekly === 'right' ? weekly : null}
+      </div>
     </div>
   );
 }

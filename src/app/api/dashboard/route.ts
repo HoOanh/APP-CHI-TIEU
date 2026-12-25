@@ -148,6 +148,7 @@ export async function GET(request: NextRequest) {
       categorySpending: categoryResult.rows.map((category) => ({
         id: String(category.category_key),
         name: String(category.name),
+        color: String(category.color),
         amount: Number(category.spent_amount) || 0,
       })),
       latestInsight,

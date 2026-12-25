@@ -16,24 +16,21 @@ import {
   MessageSquare,
   MoreVertical,
   Plus,
-  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Progress } from '@/components/ui/progress';
 import { Skeleton } from '@/components/ui/skeleton';
 import { DebtDeleteDialog } from '@/features/debts/DebtDeleteDialog';
+import { DebtPlanCard } from '@/features/debts/DebtPlanCard';
 import { DebtFormDialog, type DebtAccountOption, type DebtEditableItem } from '@/features/debts/DebtFormDialog';
 import { useToast } from '@/hooks/useToast';
 import {
@@ -44,17 +41,14 @@ import {
   type DebtType,
   type InterestRatePeriod,
 } from '@/features/debts/debt-schedule';
-import type { DebtSimulationOutput, PayoffStrategy } from '@/features/debts/debt-simulator';
 import { notifyTransactionsChanged, onTransactionsChanged } from '@/lib/transaction-events';
 import {
   cn,
   formatCurrency,
   formatDate,
-  formatMoneyInput,
   getCurrentMonth,
   getPercentage,
   getVietnamToday,
-  parseMoneyInput,
 } from '@/lib/utils';
 
 interface DebtRow {
@@ -90,15 +84,6 @@ interface DebtsMetaResponse {
   reminders: DebtReminderItem[];
 }
 
-interface SimulationApiResponse extends DebtSimulationOutput {
-  comparison?: {
-    alternateStrategy: PayoffStrategy;
-    alternateMonths: number;
-    alternateInterest: number;
-    interestDelta: number;
-  };
-}
-
 const fetchDebtsMeta = async (url: string): Promise<DebtsMetaResponse> => {
   const res = await fetch(url);
   if (!res.ok) throw new Error('Failed to fetch debts');
@@ -117,13 +102,6 @@ export function DebtsWorkspace({ embedded = false }: { embedded?: boolean }) {
   const [editingDebt, setEditingDebt] = useState<DebtEditableItem | null>(null);
   const [deletingDebt, setDeletingDebt] = useState<{ id: string | number; name: string } | null>(null);
   const [quickPayingId, setQuickPayingId] = useState<string | null>(null);
-
-  // Simulator state
-  const [isSimOpen, setIsSimOpen] = useState(false);
-  const [simBudget, setSimBudget] = useState('5.000.000');
-  const [simStrategy, setSimStrategy] = useState<PayoffStrategy>('avalanche');
-  const [simResult, setSimResult] = useState<SimulationApiResponse | null>(null);
-  const [isSimulating, setIsSimulating] = useState(false);
 
   const { showToast } = useToast();
 
@@ -273,29 +251,6 @@ export function DebtsWorkspace({ embedded = false }: { embedded?: boolean }) {
     }
   };
 
-  async function runSimulation(targetStrategy: PayoffStrategy = simStrategy) {
-    const budget = parseMoneyInput(simBudget);
-    if (budget <= 0) {
-      showToast('Nhập ngân sách trả nợ hàng tháng lớn hơn 0', 'error');
-      return;
-    }
-    setIsSimulating(true);
-    try {
-      const response = await fetch('/api/debts/simulate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ monthlyBudget: budget, strategy: targetStrategy }),
-      });
-      const result = (await response.json()) as SimulationApiResponse & { error?: string };
-      if (!response.ok) throw new Error(result.error || 'Không thể chạy giả lập');
-      setSimResult(result);
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Lỗi giả lập trả nợ', 'error');
-    } finally {
-      setIsSimulating(false);
-    }
-  }
-
   return (
     <div
       className={cn(
@@ -312,178 +267,6 @@ export function DebtsWorkspace({ embedded = false }: { embedded?: boolean }) {
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          {payableActive.length > 0 ? (
-            <Dialog open={isSimOpen} onOpenChange={setIsSimOpen}>
-              <DialogTrigger asChild>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="h-9 rounded-xl px-3 text-xs font-medium"
-                  onClick={() => void runSimulation(simStrategy)}
-                >
-                  <Sparkles className="size-3.5 text-emerald-600" />
-                  <span className="hidden sm:inline">Giả lập</span>
-                </Button>
-              </DialogTrigger>
-              <DialogContent className="max-h-[90dvh] w-[min(36rem,calc(100vw-1.5rem))] overflow-x-hidden overflow-y-auto rounded-2xl p-4 sm:p-5">
-                <DialogHeader>
-                  <DialogTitle>Giả lập lộ trình trả nợ</DialogTitle>
-                </DialogHeader>
-                <div className="min-w-0 space-y-4">
-                  <div className="grid min-w-0 gap-3 sm:grid-cols-2">
-                    <div className="min-w-0 space-y-1.5">
-                      <Label htmlFor="sim-budget">Ngân sách trả mỗi tháng</Label>
-                      <Input
-                        id="sim-budget"
-                        inputMode="numeric"
-                        value={simBudget}
-                        onChange={(e) => setSimBudget(formatMoneyInput(e.target.value))}
-                        className="h-10 rounded-xl tabular-nums"
-                      />
-                    </div>
-                    <div className="min-w-0 space-y-1.5">
-                      <Label>Chiến lược ưu tiên</Label>
-                      <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-slate-200 p-1">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSimStrategy('avalanche');
-                            void runSimulation('avalanche');
-                          }}
-                          className={cn(
-                            'rounded-lg px-2 py-1.5 text-[11px] font-medium transition sm:text-xs',
-                            simStrategy === 'avalanche' ? 'bg-emerald-600 text-white' : 'text-slate-600',
-                          )}
-                        >
-                          Avalanche (Lãi cao)
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSimStrategy('snowball');
-                            void runSimulation('snowball');
-                          }}
-                          className={cn(
-                            'rounded-lg px-2 py-1.5 text-[11px] font-medium transition sm:text-xs',
-                            simStrategy === 'snowball' ? 'bg-emerald-600 text-white' : 'text-slate-600',
-                          )}
-                        >
-                          Snowball (Dư nhỏ)
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                  <Button type="button" onClick={() => void runSimulation(simStrategy)} disabled={isSimulating} className="w-full rounded-xl">
-                    {isSimulating ? 'Đang tính…' : 'Tính lại lộ trình'}
-                  </Button>
-                  {simResult ? (
-                    <div className="min-w-0 space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-sm sm:p-4">
-                      {simResult.warning ? (
-                        <p className="rounded-lg bg-rose-50 p-2.5 text-xs font-medium text-rose-700">{simResult.warning}</p>
-                      ) : (
-                        <>
-                          <div className="grid grid-cols-2 gap-3">
-                            <div className="min-w-0">
-                              <p className="text-xs text-slate-500">Tổng dư nợ giả lập</p>
-                              <p className="truncate text-sm font-bold tabular-nums text-slate-900 sm:text-base">{formatCurrency(simResult.totalPrincipalPaid)}</p>
-                            </div>
-                            <div className="min-w-0">
-                              <p className="text-xs text-slate-500">Dự kiến sạch nợ</p>
-                              <p className="text-sm font-bold text-emerald-700 sm:text-base">
-                                {simResult.debtFreeMonthLabel}{' '}
-                                <span className="text-xs font-medium text-emerald-600">({simResult.monthsRequired}t)</span>
-                              </p>
-                            </div>
-                            <div className="min-w-0">
-                              <p className="text-xs text-slate-500">Tổng tiền lãi ước tính</p>
-                              <p className="truncate text-sm font-bold tabular-nums text-amber-700 sm:text-base">{formatCurrency(simResult.totalInterestPaid)}</p>
-                            </div>
-                            <div className="min-w-0">
-                              <p className="text-xs text-slate-500">Nghĩa vụ tối thiểu / tháng</p>
-                              <p className="truncate text-sm font-bold tabular-nums text-slate-800 sm:text-base">{formatCurrency(simResult.minMonthlyRequired)}</p>
-                            </div>
-                          </div>
-
-                          {simResult.advisory ? (
-                            <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
-                              {simResult.advisory}
-                            </p>
-                          ) : null}
-
-                          {simResult.comparison && simResult.comparison.interestDelta !== 0 ? (
-                            <div
-                              className={cn(
-                                'flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs',
-                                simResult.comparison.interestDelta > 0
-                                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                                  : 'border-amber-200 bg-amber-50 text-amber-900',
-                              )}
-                            >
-                              <span className="min-w-0 flex-1">
-                                {simResult.comparison.interestDelta > 0
-                                  ? `Chiến lược này tiết kiệm ${formatCurrency(simResult.comparison.interestDelta)} tiền lãi so với ${simResult.comparison.alternateStrategy === 'avalanche' ? 'Avalanche' : 'Snowball'}.`
-                                  : `Chuyển sang ${simResult.comparison.alternateStrategy === 'avalanche' ? 'Avalanche' : 'Snowball'} giúp tiết kiệm thêm ${formatCurrency(Math.abs(simResult.comparison.interestDelta))} tiền lãi.`}
-                              </span>
-                              {simResult.comparison.interestDelta < 0 ? (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const alt = simResult.comparison!.alternateStrategy;
-                                    setSimStrategy(alt);
-                                    void runSimulation(alt);
-                                  }}
-                                  className="shrink-0 font-semibold underline"
-                                >
-                                  Áp dụng
-                                </button>
-                              ) : null}
-                            </div>
-                          ) : null}
-
-                          {simResult.perDebtPayoff.length > 0 ? (
-                            <div className="min-w-0 space-y-2 border-t border-slate-200 pt-2.5">
-                              <p className="text-xs font-semibold text-slate-700">Thứ tự tất toán từng khoản</p>
-                              <div className="max-h-60 space-y-2 overflow-y-auto pr-1">
-                                {simResult.perDebtPayoff.map((item, idx) => {
-                                  const rateBadge = item.interestRateAnnual > 0
-                                    ? item.interestRatePeriod === 'monthly'
-                                      ? `${item.interestRateRaw}%/tháng`
-                                      : `${item.interestRateRaw}%/năm`
-                                    : '0%';
-                                  return (
-                                    <div key={item.id} className="flex min-w-0 items-start justify-between gap-2.5 overflow-hidden rounded-lg bg-white px-2.5 py-2 text-xs shadow-2xs">
-                                      <div className="min-w-0 flex-1">
-                                        <p className="truncate font-medium text-slate-800" title={item.name}>
-                                          {idx + 1}. {item.name}
-                                        </p>
-                                        <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500 tabular-nums">
-                                          <span>Gốc: {formatCurrency(item.initialRemaining)}</span>
-                                          <span className={item.interestRateAnnual > 0 ? 'font-medium text-amber-700' : ''}>
-                                            Lãi: {rateBadge}
-                                          </span>
-                                          {item.totalInterestPaid > 0 ? (
-                                            <span>Tiền lãi: {formatCurrency(item.totalInterestPaid)}</span>
-                                          ) : null}
-                                        </p>
-                                      </div>
-                                      <span className="shrink-0 whitespace-nowrap font-semibold tabular-nums text-emerald-700">
-                                        Tháng {item.payoffMonthLabel}
-                                      </span>
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                          ) : null}
-                        </>
-                      )}
-                    </div>
-                  ) : null}
-                </div>
-              </DialogContent>
-            </Dialog>
-          ) : null}
           <Button type="button" onClick={openCreate} size="sm" className="h-9 rounded-xl bg-[#00bc7c] px-3.5 text-xs font-semibold text-white hover:bg-[#00a970]">
             <Plus className="size-4" /> Thêm
           </Button>
@@ -492,7 +275,7 @@ export function DebtsWorkspace({ embedded = false }: { embedded?: boolean }) {
 
       {/* Executive Summary Bento Card */}
       {!isLoading && !error ? (
-        <section className="relative overflow-hidden rounded-[22px] bg-gradient-to-br from-[#00c482] via-[#00bc7c] to-[#00a36c] p-4 text-white shadow-[0_18px_36px_-22px_rgba(0,188,124,0.7)] sm:p-5">
+        <section className="relative overflow-hidden rounded-[22px] bg-[#00a36c] bg-gradient-to-br from-[#00c482] via-[#00bc7c] to-[#00a36c] p-4 text-white shadow-[0_18px_36px_-22px_rgba(0,188,124,0.7)] sm:p-5">
           <div className="grid grid-cols-2 gap-3">
             <div className="min-w-0 rounded-2xl bg-white/15 px-3.5 py-3 backdrop-blur-xs">
               <p className="text-[11px] font-medium text-white/85">Còn phải trả ({payableActive.length})</p>
@@ -524,6 +307,8 @@ export function DebtsWorkspace({ embedded = false }: { embedded?: boolean }) {
         </section>
       ) : null}
 
+      <DebtPlanCard />
+
       {/* Upcoming & Overdue Payment Reminders */}
       {!isLoading && reminders.length > 0 ? (
         <section className="space-y-2 rounded-2xl border border-amber-200 bg-amber-50/70 p-3.5">
@@ -532,9 +317,6 @@ export function DebtsWorkspace({ embedded = false }: { embedded?: boolean }) {
               <BellRing className="size-3.5 text-amber-600" />
               Nhắc hẹn thanh toán ({reminders.length})
             </p>
-            <Link href="/stats" className="text-[11px] font-semibold text-amber-800 hover:underline">
-              Xem thống kê →
-            </Link>
           </div>
           <div className="grid gap-2 md:grid-cols-2">
             {reminders.slice(0, 4).map((rem) => {

@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { ChevronRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
-export function HomeCard({ children, className }: { children: ReactNode; className?: string }) {
+export function SectionCard({ children, className }: { children: ReactNode; className?: string }) {
   return (
     <section className={cn('min-w-0 rounded-[22px] border border-slate-200 bg-white p-[18px] shadow-[0_1px_2px_rgba(15,23,42,0.04)]', className)}>
       {children}
